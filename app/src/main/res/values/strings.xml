@@ -1,0 +1,12 @@
+<resources>
+    <string name="app_name">屏幕学习助手</string>
+    <string name="accessibility_description">手动模式在点击悬浮球后识别题目。开启自动作答并点击悬浮球后，会连续读取当前题目应用的画面和控件，发送给你配置的 AI 服务判断，执行答案选择、填写、提交和上下左右翻页。再次点击悬浮球即暂停，长按悬浮球切换模式；离开题目应用或锁屏也会停止。启用音量键快捷操作后，亮屏解锁且悬浮球启用时长按音量加 1 秒开始或暂停，短按调音量。其他按键不处理，不记录按键内容。可随时在系统设置关闭。</string>
+    <style name="Theme.ScreenStudy" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:statusBarColor">#141414</item>
+        <item name="android:navigationBarColor">#141414</item>
+        <item name="android:windowBackground">#141414</item>
+        <item name="android:colorAccent">#FFB56B</item>
+    </style>
+</resources>

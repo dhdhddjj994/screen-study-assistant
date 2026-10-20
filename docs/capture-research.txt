@@ -1,0 +1,39 @@
+屏幕识别扩展研究与实现（2026-10-20 / 0.4.0）
+
+先调研后接入。目标是 Android 11+、普通手机默认可用，Root 作为经过验证后才采用的备用通道。
+
+保留的方法
+1. AccessibilityService.takeScreenshotOfWindow 与 takeScreenshot：
+   https://developer.android.com/reference/android/accessibilityservice/AccessibilityService
+   窗口截图可避免无障碍覆盖层干扰；整屏截图是独立候选。旧版仅特定错误才重试整屏，新版把通道异常、空白和文字识别失败纳入切换。
+   Android 14+ 手动扫描先窗口后整屏；Android 11–13 使用整屏。自动模式优先整屏，只有明确完整屏幕坐标且尺寸匹配才允许视觉坐标点击。
+2. MediaProjection：
+   https://developer.android.com/media/grow/media-projection
+   开源参考：https://github.com/dkrivoruchko/ScreenStream
+   仍需系统授权，保留 ImageReader/VirtualDisplay、帧时间戳和尺寸变化处理。屏幕共享与无障碍截图是独立来源；不能靠重用失效授权无限重建。
+3. 可见控件文字：
+   增加文本、内容描述、提示和状态描述；读取 WebView 虚拟子节点，不因中间容器空边界漏掉可见子节点；排除密码/敏感节点和屏外内容，限制遍历量并释放节点。
+4. OCR 的输入适配：
+   https://developers.google.com/ml-kit/vision/text-recognition/v2/android
+   https://tesseract-ocr.github.io/tessdoc/ImproveQuality.html
+   小字可受益于适当放大，深色和低对比度图可尝试灰度、拉伸和反色。新版先原图，再按需增强及重叠分区；分区只去除同位置重复行，保留不同位置相同选项。不把所有处理结果拼成相互冲突的题目。
+5. 独立 OCR 引擎：
+   https://github.com/adaptech-cz/Tesseract4Android
+   https://github.com/tesseract-ocr/tessdata_fast
+   接入 Tesseract4Android 4.9.0 + tessdata_fast 4.1.0 中文/英文。ML Kit 及其增强处理均无结果时尝试，离线模型随包附带。使用可停止的 hOCR 识别入口、工作线程和独立图像所有权，取消不提交迟到结果。
+6. Root：
+   https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android14-release/cmds/screencap/screencap.cpp
+   https://github.com/topjohnwu/Magisk/blob/master/native/src/core/su/su.cpp
+   仅执行固定只读命令 id -u、/system/bin/screencap -p，支持常见 su -c 与 AOSP su 0 sh -c。没有 Agent shell 指令入口。
+   验证实际 UID、进程退出、PNG、尺寸、画面内容；内存传输，无共享文件。超时/拒绝/空白会停用并冷却，用户可在设置手动重试。遇明确安全窗口错误不会改走 Root。
+
+没有作为普通手机备用通道加入的方案
+- scrcpy：https://github.com/Genymobile/scrcpy 。依靠电脑/ADB 启动的服务身份，不是普通 APK 的截图权限。
+- Shizuku：https://github.com/RikkaApps/Shizuku 。需要另外启动、授权并维护 ADB/Root 服务；当前手机未使用，不把此项伪装成免配置能力。
+- PixelCopy/View.draw：https://developer.android.com/reference/android/view/PixelCopy 。需要持有相应 Window/Surface/View，不能直接获取其他应用私有对象。
+- UiAutomation、adb screencap、SurfaceControl 隐藏接口：分别需要测试环境、shell 或系统级权限；保留为开发验证工具，不作为普通应用偷取权限的接口。
+- 系统截图后分享/图片选择器：原有手动备用入口保留，不自动浏览整个相册寻找截图。
+- 不增加云 OCR 供应商：目前没有用户为其他供应商配置的 Key；本地引擎足以形成独立备用。
+
+验证范围与结果请见 docs/testing.txt。
+这是一组可失败后切换的来源，不是“所有应用都能读取”的保证。自绘图形题需要适合的视觉模型；OCR 无法还原全部图形含义。

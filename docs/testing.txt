@@ -1,0 +1,68 @@
+测试与验证范围
+
+源码版本：0.4.0
+开发验收日期：2026-10-20
+以下是自造样例的开发验证记录，不是所有机型、Android 版本或第三方应用的兼容性保证。
+原始截图、设备标识、API 诊断和本机日志不纳入公开仓库。
+
+构建与单元测试
+- 完整 clean 构建通过：assembleDebug、testDebugUnitTest、lintDebug、assembleDebugAndroidTest。
+- 28 项 JVM 单元测试通过；lint 0 错误、20 警告。
+- 覆盖 API 请求格式、取消、HTTP 错误、自动动作参数、失败与循环保护、Root PNG 校验和按键状态。
+
+识别相关设备测试
+- Android 14 iQOO Neo9 与 Android 11 x86_64 userdebug 模拟器各通过 12 项。
+- CaptureFallbackTest（5）：通道异常/空白/OCR 无结果切换、安全窗口终止、超时与取消、文字回退、锁屏和图片回收。
+- OcrFallbackTest（4）：真实 Tesseract 恢复识别、小字深色样例、取消时保留原图并回收增强图片。
+- RootAvailabilityTest（1）：普通应用 UID 没有 su 授权时返回不可用。
+- DeviceSmokeTest（2）：独立测试凭据的存储和本地 OCR。测试不会读取真实服务 Key。
+- 向主 OCR 注入异常后，实际 Tesseract 引擎识别出“学习测试12+30=?”。
+- 小字深色样例的原始 ML Kit 已可识别；此例不证明增强算法优于原图，不据此宣称识别率提升。
+
+安装并运行识别测试
+先按 README 构建。以下命令中的 <device> 替换为自己选择的设备序列号；安装和系统授权按设备提示完成。
+
+adb -s <device> install -r app/build/outputs/apk/debug/app-debug.apk
+adb -s <device> install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb -s <device> shell am instrument -w -e class com.local.screenstudy.CaptureFallbackTest,com.local.screenstudy.OcrFallbackTest,com.local.screenstudy.RootAvailabilityTest,com.local.screenstudy.DeviceSmokeTest com.local.screenstudy.test/androidx.test.runner.AndroidJUnitRunner
+
+RootAvailabilityTest 的前提是普通应用 UID 没有 Root 授权；在已经给本应用授予 Root 的设备上不要用此测试判断兼容性。
+VolumeCompatibilityTest 单独验证某一设备的原生音量路由，假定默认音量键影响媒体音量；该假定在 stock 模拟器中不成立，因此不纳入上述 12 项识别测试。
+Instrumentation 会重启应用进程，之后可能需要重新开关本应用的无障碍服务；不要改动其他服务。
+
+实际页面与 DeepSeek
+- Canvas 自绘深色页面 12 + 30：返回 42，并显示已复制。
+- 本地 WebView 页面 18 + 24：返回 42，并显示已复制。
+- SurfaceView 独立绘图层 6 x 7：返回 42，并显示已复制。
+- FLAG_SECURE 自造页：拒绝截图，显示系统保护提示。
+- 自动混合题：单选、多选、填空 3/3，错误提交 0；滚动找到提交按钮、横向翻页，11 步后主动结束。
+- 早期版本另测过四向滑动、连续无变化后的 Agent 停止、点击暂停、切换应用中止。没有把这些旧版记录视作 0.4.0 的完整重复验收。
+- 0.4.0 未单独强制真实 MediaProjection 或控件文字成为最终备用；故障切换逻辑由注入失败的设备测试覆盖。屏幕共享曾在早期版本真机通过。
+- 真实接口验证使用自行配置的服务，会产生 API 请求和相应费用；仓库不包含可用 Key。
+
+自造题入口
+测试页面仅在 androidTest APK 内，主 APK 不包含这些题目。
+
+adb -s <device> shell am start -f 0x10008000 -n com.local.screenstudy.test/com.local.screenstudy.QuestionFixtureActivity --ez canvas true
+
+将 canvas 改成 web、surface、auto、gestures、stuck 或 secure，可打开对应样例。
+运行自动循环期间不要用 uiautomator dump 取证：它可能暂时断开无障碍服务并触发暂停。可观察悬浮球、运行通知或自造页的截图。
+完成后停止助手，再卸载 com.local.screenstudy.test 即可清理测试样本；不要卸载主应用来清理样例。
+
+Root 后端
+- 独立创建官方 Android 11 / API 30 google_apis x86_64 userdebug AVD，并通过 adb root 获得 Root 命令环境。
+- 在 Root UID 中用 app_process 调用 debug 源集中的 RootCaptureProbe，直接运行生产 RootCapture.capture()。
+- 实际返回非空白 1080 x 2400 PNG，状态为“已验证可用”。
+- 同一个 stock AVD 的普通应用 UID 仍没有 su 权限；这一情况与未 Root 真机都正确返回不可用。
+- 这证明固定 Root 命令和截图解码后端可运行，不等同于 Magisk 管理器向普通 APK 授权的完整流程。Magisk 应用授权流程尚未验证。
+- 没有修改实机 Root 状态、系统分区或安全窗口规则。
+
+可在自己创建并支持 adb root 的测试 AVD 中复验：
+1. 安装本地构建的 debug 主 APK 和测试 APK，打开 canvas 自造页面。
+2. adb -s <emulator> root
+3. adb -s <emulator> shell pm path com.local.screenstudy
+4. 在该模拟器 shell 中将 CLASSPATH 设置为第 3 步返回的实际 APK 路径，然后运行：
+   app_process /system/bin com.local.screenstudy.capture.RootCaptureProbe
+5. 检查 ROOT_CAPTURE_PASS 及尺寸；结束后关闭测试 AVD。
+
+不要把模拟器 Root 命令环境的结果写成“任意已 Root 手机均兼容”。实际权限、Root 管理器、系统截图实现和安全窗口仍会影响可用性。

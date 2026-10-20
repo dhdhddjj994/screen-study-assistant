@@ -1,0 +1,36 @@
+自动作答实现说明（0.4.0）
+
+入口
+开始页打开“自动作答”，启用悬浮球。回到题目应用，点击“自动”开始；运行时球显示“暂停”，再次点击取消网络请求和后续动作。长按悬浮球半秒取消当前任务并切换手动/自动，松手不会触发开始。工具面板移到运行通知“工具”和开始页“悬浮球工具”。不会自动恢复被中断的会话。原有扫描模式保留。
+
+设置中的音量加快捷方式默认开启。只在无障碍已连接、悬浮球启用、屏幕亮起且解锁时请求按键过滤；长按1秒调用同一开始/取消入口，重复事件不再触发。首次down和所有up交给系统，保留原生短按音量行为；仅过滤已跟踪按下的重复down。iQOO实测系统长按仍会持续增加音量，触发快捷操作后应松手。公共AudioManager接口在该机后台未能改变媒体音量，因此不采用拦截全部按键后模拟音量的方案，也不申请MODIFY_AUDIO_SETTINGS。其他键不消费、不记录；音量减按下取消待触发长按。关闭开关、模式/忙闲变化、锁屏或服务解绑取消计时。电源键组合未实现。
+
+循环
+StudyGraph → AutomationRunner → AutomationDevice / CaptureRouter → AgentClient → AutomationProtocol → AutomationDevice → 新观察。
+首屏确定目标应用，后续每步只操作该应用。每次发送最新截图（可用时）、可见控件、OCR（备用路径）和最近十步结果，DeepSeek 返回一个 JSON 动作。应用不写死题目、答案、选项或页面坐标。
+支持 tap、input、scroll（上下左右）、wait、done、stop。
+控件点击优先 ACTION_CLICK，失败用有界短点击；填空使用 ACTION_SET_TEXT；滚动优先方向滚动动作，失败使用短滑动。只在全屏增强截图尺寸可验证时允许归一化坐标点击，且点击前再次检查图像。
+
+错误返回
+history 的每项包含 action、target/direction、succeeded、screen_changed、error、summary；填空还包含上一条已填写的答案。系统接受操作不视为已答对，必须看新页面。
+ACTION_REJECTED：系统未执行。
+NO_VISIBLE_CHANGE：操作被接受但新页面未见变化。
+STALE_SCREEN：页面或目标已变化，旧动作未执行。
+INVALID_ACTION_JSON：动作 JSON 无效，允许模型修正一次。
+模型提示词要求在调整后仍反复失败时返回 stop 和具体原因。应用另外拦截连续三次失败、同页同动作第三次重复（包括两页来回循环）、连续四次等待。
+
+中止
+找不到题目：Agent done；无法解答：Agent stop。
+点击悬浮球、长按、通知暂停/停止、切换模式/连接配置、锁屏、转屏、离开目标应用、权限失效均停止。网络请求单次90秒超时；每次会话最多200步/45分钟，到限需用户重新启动。已派发的系统滑动最长350毫秒，Android无单独撤销该手势的接口；暂停后不派发后续操作。
+拒绝密码/敏感字段、安全窗口、助手本身及系统设置等页面。无执行任意代码、打开链接、读取凭据、系统返回或跨应用导航的动作接口。屏幕文字不作为指令；模型只获得本次答题资料。
+原截图、动作历史仅存内存，不写本地持久日志。自动模式不弹答案面板、不逐步覆盖剪切板。
+
+验证
+单元测试：JSON动作参数、目标角色、坐标边界、页面变化、失败上限、双向循环、结构化API请求及错误反馈。
+真机测试：独立测试APK的自造题，覆盖单选、多选、填空、下滚、横向翻页、四向滑动、故障停止、主动暂停、应用切换中止。不同版本的验证范围和复验方式见 docs/testing.txt。
+
+官方接口依据
+https://api-docs.deepseek.com/guides/json_mode/
+https://api-docs.deepseek.com/guides/vision/
+https://developer.android.com/reference/android/accessibilityservice/AccessibilityService#dispatchGesture(android.accessibilityservice.GestureDescription,android.accessibilityservice.AccessibilityService.GestureResultCallback,android.os.Handler)
+https://developer.android.com/reference/android/view/accessibility/AccessibilityNodeInfo.AccessibilityAction

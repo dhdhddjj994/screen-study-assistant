@@ -1,0 +1,29 @@
+.gradle/
+.kotlin/
+.idea/
+local.properties
+**/build/
+*.jks
+*.keystore
+.tools/
+dist/
+# Local test evidence can contain device IDs, screenshots, paths and API diagnostics.
+verification/
+docs/app-plan.txt
+
+# Credentials and local outputs are never source-distribution inputs.
+.env
+.env.*
+*.apk
+*.aab
+*.apks
+*.log
+*.hprof
+*.pem
+*.p12
+*.pfx
+key.properties
+keystore.properties
+secrets.properties
+.DS_Store
+Thumbs.db
