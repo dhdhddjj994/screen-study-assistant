@@ -1,5 +1,7 @@
 package com.local.screenstudy.capture
 
+import com.local.screenstudy.displayBounds
+
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -44,7 +46,7 @@ class ProjectionForegroundService : Service() {
                 override fun onStop() { graph.projectionActive.value = false; stopSelf() }
                 override fun onCapturedContentResize(width: Int, height: Int) { resize(width,height) }
             },handler)
-            val bounds = getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
+            val bounds = getSystemService(WindowManager::class.java).displayBounds(maximum = true)
             reader = newReader(bounds.width(),bounds.height())
             display = projection!!.createVirtualDisplay("StudyCapture", bounds.width(),bounds.height(),resources.configuration.densityDpi,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,reader!!.surface,null,handler)
@@ -66,7 +68,7 @@ class ProjectionForegroundService : Service() {
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
         if(Build.VERSION.SDK_INT < 34) {
-            val bounds=getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
+            val bounds=getSystemService(WindowManager::class.java).displayBounds(maximum = true)
             resize(bounds.width(),bounds.height())
         }
     }

@@ -1,5 +1,7 @@
 package com.local.screenstudy.automation
 
+import com.local.screenstudy.displayBounds
+
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.app.KeyguardManager
@@ -51,7 +53,7 @@ class AutomationDevice(private val context: Context) {
             pkg in setOf("com.android.settings","com.android.systemui","com.android.permissioncontroller","com.google.android.permissioncontroller") ||
             pkg.contains("packageinstaller")) {
             release(root)
-            throw StudyException("请先打开题目页面，再点击自动悬浮球")
+            throw StudyException("请先打开题目页面，再长按音量加或通过通知开始自动作答")
         }
         if(expectedPackage != null && expectedPackage != pkg) {
             release(root)
@@ -61,7 +63,7 @@ class AutomationDevice(private val context: Context) {
             release(root)
             throw StudyException("系统窗口已打开，自动作答已暂停")
         }
-        val display = context.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
+        val display = context.getSystemService(WindowManager::class.java).displayBounds(maximum = true)
         val area = Rect().also(window::getBoundsInScreen)
         if(!area.intersect(display)) {
             release(root)
@@ -77,31 +79,50 @@ class AutomationDevice(private val context: Context) {
         var visited = 0
         var sensitive = false
         var totalChars = 0
+        var requiresVisual = false
         try {
             while(stack.isNotEmpty() && visited++ < 1800) {
                 val (id,node) = stack.removeLast()
                 try {
+                    // Some Android 10 services retain the previous page even after content events.
+                    // refresh() bypasses the node cache, including the list of child IDs.
+                    if(!node.refresh()) throw StaleObservation()
+                    for(i in node.childCount-1 downTo 0) node.getChild(i)?.let { stack.add("$id.$i" to it) }
                     val r = Rect().also(node::getBoundsInScreen)
-                    if(!node.isVisibleToUser || !r.intersect(area)) continue
+                    val role = node.className?.toString()?.substringAfterLast('.').orEmpty()
+                    val graphical = role in setOf("ImageView","WebView","SurfaceView","TextureView")
+                    if(!node.isVisibleToUser || !r.intersect(area)) {
+                        // A matching visible prefix does not prove the next question is complete.
+                        if(graphical || node.isCheckable || node.isEditable ||
+                            (!node.isClickable && !node.isScrollable &&
+                                (!node.text.isNullOrBlank() || !node.contentDescription.isNullOrBlank()))) requiresVisual=true
+                        continue
+                    }
                     if(node.isPassword || (Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive)) {
                         sensitive=true
                         continue
                     }
-                    val text = listOfNotNull(node.text?.toString(),node.contentDescription?.toString(),node.hintText?.toString())
-                        .distinct().joinToString(" ").trim().take(1200)
+                    val fullText = listOfNotNull(node.text?.toString(),node.contentDescription?.toString(),node.hintText?.toString())
+                        .distinct().joinToString(" ").trim()
+                    val text = fullText.take(1200)
+                    // A text template cannot certify pixels inside a diagram, WebView or custom canvas.
+                    if(graphical || fullText.length>1200 ||
+                        (node.childCount==0 && text.isEmpty() && !node.isEditable &&
+                            r.width()>area.width()/3 && r.height()>area.height()/6)) requiresVisual=true
                     if(nodes.size < 220 && totalChars < 20000 &&
                         (text.isNotEmpty() || node.isClickable || node.isEditable || node.isScrollable || node.isCheckable)) {
-                        nodes.add(ScreenNode(id,text,node.className?.toString()?.substringAfterLast('.').orEmpty(),
+                        nodes.add(ScreenNode(id,text,role,
                             ScreenRect(r.left,r.top,r.right,r.bottom),node.isClickable,node.isEditable,node.isScrollable,
-                            node.isCheckable,node.isChecked,node.isSelected,node.isEnabled))
+                            node.isCheckable,node.isChecked,node.isSelected,node.isEnabled,
+                            node.viewIdResourceName.orEmpty(),if(node.isEditable) node.text?.toString().orEmpty() else ""))
                         totalChars+=text.length
                     }
-                    for(i in node.childCount-1 downTo 0) node.getChild(i)?.let { stack.add("$id.$i" to it) }
                 } finally { release(node) }
             }
         } finally { stack.forEach { release(it.second) } }
         if(sensitive) throw StudyException("当前页面含受保护输入，自动作答已暂停")
-        return ScreenSnapshot(pkg,window.id,display.width(),display.height(),ScreenRect(area.left,area.top,area.right,area.bottom),nodes,sensitive)
+        if(visited>=1800 || nodes.size>=220 || totalChars>=20000) requiresVisual=true
+        return ScreenSnapshot(pkg,window.id,display.width(),display.height(),ScreenRect(area.left,area.top,area.right,area.bottom),nodes,sensitive,requiresVisual)
     }
 
     /** Re-observe immediately before dispatch: never execute an answer against a later question. */

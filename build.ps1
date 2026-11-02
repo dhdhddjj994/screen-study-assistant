@@ -18,7 +18,7 @@ try {
         if($LASTEXITCODE -ne 0){throw 'Build or verification failed; no deliverable copied.'}
         $destination=Join-Path $root 'dist'
         New-Item -ItemType Directory -Path $destination -Force | Out-Null
-        $apk=Join-Path $destination 'ScreenStudy-0.4.0-debug.apk'
+        $apk=Join-Path $destination 'ScreenStudy-0.6.2-debug.apk'
         Copy-Item -LiteralPath (Join-Path $root 'app\build\outputs\apk\debug\app-debug.apk') -Destination $apk -Force
         $hash=(Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash.ToLowerInvariant()
         Set-Content -LiteralPath ($apk+'.sha256') -Value ($hash+'  '+[IO.Path]::GetFileName($apk)) -Encoding ascii

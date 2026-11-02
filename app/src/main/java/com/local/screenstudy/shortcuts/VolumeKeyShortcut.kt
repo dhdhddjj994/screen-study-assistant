@@ -12,8 +12,11 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.view.KeyEvent
+import android.widget.Toast
+import android.util.Log
 import androidx.core.content.ContextCompat
 import com.local.screenstudy.StudyGraph
+import com.local.screenstudy.BuildConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -30,6 +33,8 @@ class VolumeKeyShortcut(private val service: AccessibilityService, private val g
     private var pending: Runnable? = null
     private var pressControl: Control? = null
     private var lastControl: Control? = null
+    private var shortcutRunning = false
+    private var statusToast: Toast? = null
     private data class Control(val running: Boolean, val automatic: Boolean, val busy: Boolean, val paused: Boolean)
     private fun control() = graph.state.value.let {Control(it.running,it.automaticMode,it.busy,it.paused)}
     private fun enabled() = graph.settings.loaded.value && graph.settings.settings.value.volumeKeyShortcut &&
@@ -48,6 +53,11 @@ class VolumeKeyShortcut(private val service: AccessibilityService, private val g
         },ContextCompat.RECEIVER_NOT_EXPORTED)
         scope.launch {
             combine(graph.settings.loaded,graph.settings.settings,graph.state) { _,_,_ -> control() }.collect { current ->
+                if(lastControl != current) trace("STATE $current")
+                if(shortcutRunning && !graph.state.value.busy) {
+                    shortcutRunning = false
+                    showStatus("已停止")
+                }
                 if(lastControl != current || !enabled()) cancelPending()
                 lastControl = current
                 refreshFilter()
@@ -79,7 +89,7 @@ class VolumeKeyShortcut(private val service: AccessibilityService, private val g
                     pressControl = control()
                     val hold = Runnable {
                         pending = null
-                        if(gesture.hold(key,SystemClock.uptimeMillis(),sameControl())) trigger()
+                        if(gesture.hold(key,SystemClock.uptimeMillis(),sameControl())) trigger("timer")
                     }
                     pending = hold
                     handler.postAtTime(hold,maxOf(SystemClock.uptimeMillis(),key.downTime + gesture.holdMillis))
@@ -92,7 +102,7 @@ class VolumeKeyShortcut(private val service: AccessibilityService, private val g
                 if(result == VolumeHoldGesture.Release.PASS) return false
                 pending?.let(handler::removeCallbacks);pending = null
                 when(result) {
-                    VolumeHoldGesture.Release.LONG_PRESS -> trigger()
+                    VolumeHoldGesture.Release.LONG_PRESS -> trigger("release")
                     else -> Unit
                 }
                 pressControl = null
@@ -103,10 +113,27 @@ class VolumeKeyShortcut(private val service: AccessibilityService, private val g
         }
     }
 
-    private fun trigger() {
+    private fun trigger(source: String) {
         if(!sameControl()) return
+        val wasBusy = graph.state.value.busy
+        trace("TRIGGER source=$source beforeBusy=$wasBusy")
         graph.overlay?.shortcutFeedback()
         graph.onOrbClick()
+        val state = graph.state.value
+        shortcutRunning = state.busy
+        showStatus(when {
+            state.busy -> "运行中"
+            wasBusy -> "已停止"
+            else -> state.message
+        })
+    }
+    private fun showStatus(message: String) {
+        // Replace an earlier popup so rapid start/stop always shows the latest state.
+        statusToast?.cancel()
+        statusToast = Toast.makeText(service,message,Toast.LENGTH_SHORT).also { it.show() }
+    }
+    private fun trace(message: String) {
+        if(BuildConfig.DEBUG) Log.d("StudyVolumeQA",message)
     }
     private fun cancelPending() {
         gesture.cancel()
@@ -114,6 +141,7 @@ class VolumeKeyShortcut(private val service: AccessibilityService, private val g
     }
     fun close() {
         scope.cancel();cancelPending();gesture.reset()
+        statusToast?.cancel();statusToast=null;shortcutRunning=false
         runCatching { service.unregisterReceiver(screenReceiver) }
     }
 }

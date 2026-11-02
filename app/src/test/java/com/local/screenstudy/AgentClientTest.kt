@@ -68,6 +68,17 @@ class AgentClientTest {
         val request=server.takeRequest(2,TimeUnit.SECONDS)!!
         val body=org.json.JSONObject(request.body.readUtf8())
         assertEquals("json_object",body.getJSONObject("response_format").getString("type"))
+        assertEquals(0,body.getInt("temperature"))
         assertTrue(body.getJSONArray("messages").getJSONObject(1).getString("content").contains("ACTION_REJECTED"))
+    }
+    @Test fun measuresReportedUsageWithoutInventingMissingCounts()=runBlocking {
+        val answer=org.json.JSONObject().put("choices",org.json.JSONArray().put(org.json.JSONObject().put("finish_reason","stop")
+            .put("message",org.json.JSONObject().put("content","{}")))).put("usage",org.json.JSONObject().put("prompt_tokens",123).put("completion_tokens",17))
+        server.enqueue(MockResponse().setBody(answer.toString()))
+        val measured=agent.decideMeasured(config,"dummy-test-key","JSON","question",null)
+        assertEquals(123L,measured.promptTokens);assertEquals(17L,measured.completionTokens)
+        answer.remove("usage");server.enqueue(MockResponse().setBody(answer.toString()))
+        val unknown=agent.decideMeasured(config,"dummy-test-key","JSON","question",null)
+        assertNull(unknown.promptTokens);assertNull(unknown.completionTokens)
     }
 }

@@ -144,7 +144,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         if(showDisclosure) AlertDialog(onDismissRequest={showDisclosure=false},title={Text("屏幕内容发送说明")},text={
-            Text("手动模式在点击扫描、框选或提交题目时读取画面或文字，发送到 ${runCatching{ApiProtocol.base(config.baseUrl).host}.getOrDefault("配置的 AI 服务")}。\n\n自动模式在你启用并点击悬浮球后，连续读取当前题目应用的画面和控件，由 AI 决定选择、填写、提交答案和翻页。再次点击即可暂停。\n\n截图仅在内存处理。手动模式开启自动复制后会覆盖剪切板。运行期间显示常驻通知，可随时停止。")
+            Text("手动模式在点击扫描、框选或提交题目时读取画面或文字，发送到 ${runCatching{ApiProtocol.base(config.baseUrl).host}.getOrDefault("配置的 AI 服务")}。\n\n自动模式隐藏悬浮球，在你启用并长按音量加或点击通知中的「开始作答」后，连续读取当前题目应用的画面和控件，由 AI 决定选择、填写、提交答案和翻页。再次长按音量加或点击通知中的「暂停作答」即可暂停。\n\n截图仅在内存处理。手动模式开启自动复制后会覆盖剪切板。运行期间显示常驻通知，可随时停止。")
         },confirmButton={TextButton(onClick={lifecycleScope.launch {graph.settings.save(config.copy(consentOrigin=ApiProtocol.origin(config.baseUrl)));showDisclosure=false}}){Text("同意并继续")}},dismissButton={TextButton(onClick={showDisclosure=false}){Text("暂不开启")}})
     }
 
@@ -158,8 +158,8 @@ class MainActivity : ComponentActivity() {
         Heading(if(config.automaticMode) "自主判断 · 连续作答" else "点按识别 · 只显示答案","屏幕学习助手")
         Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface,RoundedCornerShape(20.dp)).padding(20.dp),verticalArrangement=Arrangement.spacedBy(14.dp)) {
             Text(if(session.running) "● 助手正在运行" else "准备开始",color=MaterialTheme.colorScheme.primary,style=MaterialTheme.typography.labelLarge)
-            Text(when{session.paused->"已暂停";session.running->"悬浮球已启用";else->"悬浮球未启用"},style=MaterialTheme.typography.headlineSmall)
-            Text(if(config.automaticMode) "回到题目页面，点击「自动」开始。Agent 会识别题型、作答和翻页，再次点击「暂停」即可停止。" else "点击悬浮球识别，答案完成后自动展开并复制。",color=MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(when{session.paused->"已暂停";session.running->if(config.automaticMode) "自动模式 · 悬浮球已隐藏" else "悬浮球已启用";else->"助手未启用"},style=MaterialTheme.typography.headlineSmall)
+            Text(if(config.automaticMode) "回到题目页面，长按音量加 1 秒或点击通知中的「开始作答」。再次长按或点击通知中的「暂停作答」即可暂停，悬浮球始终隐藏。" else "点击悬浮球识别，答案完成后自动展开并复制。",color=MaterialTheme.colorScheme.onSurfaceVariant)
             Button(onClick={
                 when {
                     !consent -> disclose()
@@ -167,11 +167,11 @@ class MainActivity : ComponentActivity() {
                     !canOverlay -> permission(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,true)
                     session.running -> {if(session.paused) graph.togglePause() else moveTaskToBack(true)}
                     else -> {
-                        try { ContextCompat.startForegroundService(this@MainActivity,Intent(this@MainActivity,AssistantForegroundService::class.java));graph.report(if(config.automaticMode) "悬浮球已开启，返回题目页面后点击自动" else "悬浮球已开启，返回题目页面后点击扫描") }
+                        try { ContextCompat.startForegroundService(this@MainActivity,Intent(this@MainActivity,AssistantForegroundService::class.java));graph.report(if(config.automaticMode) "助手已开启，悬浮球已隐藏；返回题目后长按音量加或通过通知开始" else "悬浮球已开启，返回题目页面后点击扫描") }
                         catch(_: Exception) {graph.report("无法启动助手，请检查后台运行设置")}
                     }
                 }
-            },modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)) { Text(when{!consent->"阅读说明并启用";!canOverlay->"允许显示悬浮窗";session.paused->"恢复助手";session.running->"返回题目页面";else->"启用悬浮球"}) }
+            },modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)) { Text(when{!consent->"阅读说明并启用";!canOverlay->"允许显示悬浮窗";session.paused->"恢复助手";session.running->"返回题目页面";else->"启用助手"}) }
         }
         Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface,RoundedCornerShape(20.dp)).padding(18.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) {
@@ -179,7 +179,7 @@ class MainActivity : ComponentActivity() {
                 Switch(config.automaticMode,onCheckedChange={graph.setAutomaticMode(it)})
             }
             Text("由 DeepSeek 连续查看页面并执行选择、填写、提交和上下左右翻页。开启后不弹出答案窗口，需要无障碍权限。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-            Text("长按悬浮球切换手动 / 自动，松手后再单击开始；运行中单击暂停。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.primary)
+            Text("手动模式可长按悬浮球进入自动模式；自动模式隐藏悬浮球，可通过此处开关或通知中的工具切回手动。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.primary)
             if(config.automaticMode) Text("无题可答、反复失败、切换应用或锁屏时暂停。停止原因显示在此页和运行通知中。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Text(if(config.volumeKeyShortcut) "快捷操作：长按音量加 1 秒开始 / 暂停，需要开启增强识别。" else "音量键快捷操作已关闭，可在设置中开启。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
@@ -269,13 +269,11 @@ class MainActivity : ComponentActivity() {
     @Composable private fun Permissions(config: AppSettings,session: SessionState) {
         val tick=resumeTick
         val projection by graph.projectionActive.collectAsStateWithLifecycle()
-        val rootStatus by RootCapture.status.collectAsStateWithLifecycle()
-        var checkingRoot by remember {mutableStateOf(false)}
         Heading("让识别有备用路径","识别与权限")
         InfoRow("显示悬浮窗",if(remember(tick){Settings.canDrawOverlays(this)}) "已允许" else "未允许")
         OutlinedButton(onClick={permission(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,true)},modifier=Modifier.fillMaxWidth()) {Text("打开悬浮窗设置")}
         InfoRow("增强识别（无障碍）",if(ScreenAccessibilityService.current!=null) "已连接" else "未启用")
-        Text("支持截屏与读取控件。自动模式还会执行点击、填写和滑动；再次点击悬浮球即可暂停。侧载安装时，系统可能要求先允许受限制的设置。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("支持截屏与读取控件。自动模式还会执行点击、填写和滑动；长按音量加或点击通知中的「暂停作答」即可暂停。侧载安装时，系统可能要求先允许受限制的设置。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         OutlinedButton(onClick={permission(Settings.ACTION_ACCESSIBILITY_SETTINGS)},modifier=Modifier.fillMaxWidth()) {Text("打开增强识别设置")}
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) {
             Text("长按音量加开始 / 暂停",modifier=Modifier.weight(1f))
@@ -283,20 +281,12 @@ class MainActivity : ComponentActivity() {
                 graph.settings.save(graph.settings.settings.value.copy(volumeKeyShortcut=value))
             }})
         }
-        Text("按住音量加 1 秒触发一次，松手后才能再次触发。仅在悬浮球启用、屏幕亮起且已解锁时生效。短按正常调音量；部分手机长按期间会持续调高音量，请触发后松手，也可使用悬浮球。电源键组合由系统处理。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("按住音量加 1 秒触发一次，松手后才能再次触发。仅在助手启用、屏幕亮起且已解锁时生效。短按正常调音量；部分手机长按期间会持续调高音量，请触发后松手，也可使用通知栏操作。电源键组合由系统处理。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         InfoRow("系统屏幕共享",if(projection) "会话有效" else "尚未授权或已结束")
         OutlinedButton(onClick={startActivity(Intent(this,ProjectionConsentActivity::class.java))},modifier=Modifier.fillMaxWidth()) {Text("授权屏幕共享")}
         Text("跨应用扫描请选择整个屏幕；只共享一个应用时，仅能读取所选应用。锁屏或停止共享后需重新授权。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         Text("识别会自动尝试窗口截图、整屏截图、屏幕共享和可见控件文字；小字与深色页面会按需增强，文字引擎失败时启用内置备用 OCR。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-        InfoRow("Root 备用截图",rootStatus)
-        Text("仅在已有 Root 且截图验证成功时使用。未 Root 手机会自动跳过；受系统保护的页面仍会停止。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-        OutlinedButton(enabled=!checkingRoot && !session.busy,onClick={
-            checkingRoot=true
-            lifecycleScope.launch {
-                try {RootCapture.retry();RootCapture.capture(requestPermission=true)?.recycle()}
-                finally {checkingRoot=false}
-            }
-        },modifier=Modifier.fillMaxWidth()) {Text(if(checkingRoot) "正在验证…" else "检测 Root 备用通道")}
+        RootCaptureControls(this,graph,config,session)
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) {
             Text("手动模式完成后自动复制",modifier=Modifier.weight(1f))
             Switch(config.autoCopy,onCheckedChange={value->lifecycleScope.launch{graph.settings.save(config.copy(autoCopy=value))}})
@@ -305,6 +295,6 @@ class MainActivity : ComponentActivity() {
         OutlinedButton(onClick={permission(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,true)},modifier=Modifier.fillMaxWidth()) {Text("应用信息 / 后台运行设置")}
         Text("iQOO：请在系统设置中核实后台耗电、自启动和悬浮窗。不同 OriginOS 版本入口可能不同。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         if(session.running) TextButton(onClick={stopService(Intent(this,AssistantForegroundService::class.java))}) {Text("停止助手与屏幕共享")}
-        Text("版本 ${BuildConfig.VERSION_NAME} · Android 11+",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("版本 ${BuildConfig.VERSION_NAME} · Android 10+",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

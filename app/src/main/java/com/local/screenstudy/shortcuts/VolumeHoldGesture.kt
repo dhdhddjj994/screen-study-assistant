@@ -11,7 +11,11 @@ class VolumeHoldGesture(val holdMillis: Long = 1_000L) {
     private var cancelled = false
 
     fun down(key: Press, repeat: Boolean, eligible: Boolean): Down {
-        if(press == key) return Down.FILTER_REPEAT
+        // A physical hold ends on key-up, not on a fresh downTime/repeatCount.
+        // Some event sources send fresh-looking downs while the key is still held.
+        press?.let { held ->
+            return if(held.deviceId == key.deviceId) Down.FILTER_REPEAT else Down.PASS
+        }
         if(repeat || !eligible) return Down.PASS
         press = key
         fired = false
@@ -28,10 +32,11 @@ class VolumeHoldGesture(val holdMillis: Long = 1_000L) {
     }
 
     fun up(key: Press, now: Long, eligible: Boolean, eventCancelled: Boolean): Release {
-        if(press != key) return Release.PASS
+        val held=press ?: return Release.PASS
+        if(held.deviceId != key.deviceId || key.downTime < held.downTime) return Release.PASS
         val result = when {
             cancelled || fired || !eligible || eventCancelled -> Release.NO_ACTION
-            now - key.downTime >= holdMillis -> Release.LONG_PRESS
+            now - held.downTime >= holdMillis -> Release.LONG_PRESS
             else -> Release.SHORT_PRESS
         }
         reset()

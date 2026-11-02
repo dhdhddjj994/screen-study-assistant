@@ -16,26 +16,33 @@ data class ScreenNode(
     val id: String, val text: String, val role: String, val bounds: ScreenRect,
     val clickable: Boolean, val editable: Boolean, val scrollable: Boolean,
     val checkable: Boolean, val checked: Boolean, val selected: Boolean, val enabled: Boolean,
+    val viewId: String = "", val value: String = if(editable) text else "",
 ) {
     fun json() = JSONObject().put("id", id).put("text", text).put("role", role).put("bounds", bounds.json())
         .put("clickable", clickable).put("editable", editable).put("scrollable", scrollable)
         .put("checkable", checkable).put("checked", checked).put("selected", selected).put("enabled", enabled)
+        .put("view_id",viewId).put("value",if(editable) value else JSONObject.NULL)
 }
 
 data class ScreenSnapshot(
     val packageName: String, val windowId: Int, val width: Int, val height: Int,
     val bounds: ScreenRect, val nodes: List<ScreenNode>, val sensitive: Boolean = false,
+    val requiresVisual: Boolean = false,
 ) {
     // IDs and coordinates belong to this observation only. A changed page invalidates the decision.
     val fingerprint: String by lazy {
-        val value = "$packageName|$windowId|$width|$height|$bounds|" + nodes.joinToString("|") {
+        val value = "$packageName|$windowId|$width|$height|$bounds|$sensitive|$requiresVisual|" + nodes.joinToString("|") {
             // Standalone clocks/timers must not make an otherwise unchanged question perpetually stale.
             it.copy(text=it.text.replace(Regex("^(?:\\d{1,2}:){1,2}\\d{2}$"), "<timer>")).toString()
         }
         MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).joinToString("") { "%02x".format(it) }
     }
     fun json() = JSONObject().put("package", packageName).put("screen_width", width).put("screen_height", height)
-        .put("app_bounds", bounds.json()).put("nodes", JSONArray(nodes.map { it.json() }))
+        .put("app_bounds", bounds.json()).put("nodes", JSONArray(nodes.map { it.json() })).put("requires_visual",requiresVisual)
+    // Preserve the question when scrolling hides it, without reusing any old actionable IDs.
+    fun scrollContext() = nodes.filter {it.text.isNotBlank()}.joinToString("\n") {
+        it.text + if(it.checkable) " [checked=${it.checked}]" else ""
+    }.take(6000)
 }
 
 enum class ActionKind { TAP, INPUT, SCROLL, WAIT, DONE, STOP }
@@ -60,15 +67,15 @@ object AutomationProtocol {
             val purpose = json.getString("purpose")
             require(purpose in purposes)
             val target = json.opt("target")?.takeIf { it != JSONObject.NULL }?.let {
-                require(it is String && it.matches(Regex("0(?:\\.\\d+)*")))
+                require(it is String && it.matches(Regex("0(?:\\.\\d+)*"))) {"target 必须为当前控件的字符串 id 或 null"}
                 it
             }
             fun coordinate(key: String): Double? = json.opt(key)?.takeIf { it != JSONObject.NULL }?.let {
-                require(it is Number)
+                require(it is Number) {"$key 必须为数字或 null"}
                 it.toDouble().also { n -> require(n.isFinite() && n > 0 && n < 1) }
             }
             val x = coordinate("x"); val y = coordinate("y")
-            val input = json.opt("text")?.takeIf { it != JSONObject.NULL }?.let { require(it is String); it }.orEmpty()
+            val input = json.opt("text")?.takeIf { it != JSONObject.NULL }?.let { require(it is String) {"text 必须为字符串，数字答案也必须加双引号"}; it }.orEmpty()
             val summary = json.getString("summary").trim()
             require(summary.isNotEmpty() && summary.length <= 180 && input.length <= 4000)
             val direction = json.optString("direction").takeIf { it.isNotEmpty() && it != "null" }?.let {
@@ -79,7 +86,7 @@ object AutomationProtocol {
                     require(purpose in setOf("answer","navigate"))
                     require((target != null && x == null && y == null) || (target == null && x != null && y != null))
                 }
-                ActionKind.INPUT -> require(purpose == "answer" && target != null && input.isNotBlank() && x == null && y == null)
+                ActionKind.INPUT -> require(purpose == "answer" && target != null && input.isNotBlank() && x == null && y == null) {"input 需要 purpose=answer、editable 控件 target 和非空字符串 text；不能用 x/y"}
                 ActionKind.SCROLL -> require(purpose == "reveal" && direction != null && x == null && y == null)
                 ActionKind.WAIT -> require(purpose == "wait" && target == null)
                 ActionKind.DONE -> require(purpose == "finish" && target == null)
@@ -89,8 +96,11 @@ object AutomationProtocol {
             require(kind == ActionKind.SCROLL || direction == null)
             if(kind in setOf(ActionKind.WAIT,ActionKind.DONE,ActionKind.STOP)) require(x == null && y == null)
             return AgentAction(kind,target,x,y,input,direction,purpose,summary)
-        } catch(_: Exception) {
-            throw StudyException("Agent 返回的动作格式无效，已暂停；没有执行该动作")
+        } catch(e: Exception) {
+            // Only our fixed validation messages can be shown; never echo untrusted response content.
+            val detail=if(e is IllegalArgumentException && e !is NumberFormatException &&
+                e.message?.let {it.startsWith("target 必须") || it.startsWith("text 必须") || it.startsWith("input 需要") || it.startsWith("x 必须") || it.startsWith("y 必须")}==true) e.message else null
+            throw StudyException(detail ?: "动作 JSON 不符合格式：检查 action、purpose、target、text 和 direction；未执行")
         }
     }
 

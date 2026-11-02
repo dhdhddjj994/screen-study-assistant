@@ -41,6 +41,7 @@ class AssistantForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if(intent?.action == "STOP") { stopSelf(); return START_NOT_STICKY }
         if(intent?.action == "PAUSE") { graph.togglePause(); return START_NOT_STICKY }
+        if(intent?.action == "AUTO_TOGGLE") { if(graph.state.value.running && graph.state.value.automaticMode) graph.onOrbClick(); return START_NOT_STICKY }
         if(!Settings.canDrawOverlays(this)) { graph.report("请先允许显示悬浮窗"); stopSelf(); return START_NOT_STICKY }
         if(overlay == null) {
             try {

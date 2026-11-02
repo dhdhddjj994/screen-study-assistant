@@ -33,14 +33,15 @@ class CaptureFallbackTest {
             assertFalse(working.isRecycled)
         } finally {result.bitmap.recycle()}
     }
-    @Test fun protectedWindowNeverFallsThroughToRootOrText()=runBlocking {
+    @Test fun protectedWindowContinuesToWorkingRootSource()=runBlocking {
         var calls=0
         val result=CapturePipeline(listOf(
             CapturePipeline.Source("secure",true) {throw CaptureFailure(AccessibilityService.ERROR_TAKE_SCREENSHOT_SECURE_WINDOW)},
             CapturePipeline.Source("root",true) {calls++;image()}),
             readText={calls++;"private"},recognize={null},needsProjection=false).capture(false)
-        assertTrue(result is CaptureResult.Blocked)
-        assertEquals(0,calls)
+        assertTrue(result is CaptureResult.Image)
+        assertEquals(1,calls)
+        (result as CaptureResult.Image).bitmap.recycle()
     }
     @Test fun timeoutFallsThroughButUserCancellationDoesNot()=runBlocking {
         var calls=0

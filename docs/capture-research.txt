@@ -37,3 +37,5 @@
 
 验证范围与结果请见 docs/testing.txt。
 这是一组可失败后切换的来源，不是“所有应用都能读取”的保证。自绘图形题需要适合的视觉模型；OCR 无法还原全部图形含义。
+
+0.5.0 更新：Android 10/API29 已适配。PNG/RAW 使用同一系统截图接口的不同输出格式；SurfaceControl 使用 Android10 的 screenshotToBufferWithSecureLayersUnsafe，由已授权Root启动 system UID1000 辅助进程。去掉 CapturePipeline 对安全窗口错误的提前停止规则；不修改 SELinux、系统分区或安装 Hook。API源码：https://github.com/aosp-mirror/platform_frameworks_base/blob/android10-release/core/java/android/view/SurfaceControl.java 。上文0.4.0的安全窗口停止规则为历史记录。

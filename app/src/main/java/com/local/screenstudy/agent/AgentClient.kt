@@ -18,6 +18,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 class ApiException(val statusCode: Int) : StudyException(ApiProtocol.httpError(statusCode))
+data class DecisionReply(val content: String, val promptTokens: Long?, val completionTokens: Long?)
 
 class AgentClient(private val client: OkHttpClient = OkHttpClient.Builder()
     .connectTimeout(10, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).callTimeout(85, TimeUnit.SECONDS)
@@ -34,15 +35,26 @@ class AgentClient(private val client: OkHttpClient = OkHttpClient.Builder()
         return completion(settings,key,ApiProtocol.payload(settings,prompt,text,image))
     }
     suspend fun decide(settings: AppSettings, key: String, prompt: String, observation: String, image: String?): String {
+        return decideMeasured(settings,key,prompt,observation,image).content
+    }
+    suspend fun decideMeasured(settings: AppSettings, key: String, prompt: String, observation: String, image: String?): DecisionReply {
         val payload=ApiProtocol.payload(settings,prompt,observation,image)
             .put("response_format",JSONObject().put("type","json_object"))
+            .put("temperature",0)
             .put("max_tokens",2048)
-        return completion(settings,key,payload)
+        val response=requestCompletion(settings,key,payload)
+        val content=ApiProtocol.answer(response)
+        val usage=JSONObject(response).optJSONObject("usage")
+        fun count(name: String): Long? = (usage?.opt(name) as? Number)?.toLong()?.takeIf {it>=0}
+        return DecisionReply(content,count("prompt_tokens"),count("completion_tokens"))
     }
     private suspend fun completion(settings: AppSettings,key: String,payload: JSONObject): String {
+        return ApiProtocol.answer(requestCompletion(settings,key,payload))
+    }
+    private suspend fun requestCompletion(settings: AppSettings,key: String,payload: JSONObject): String {
         val body = payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
-        return ApiProtocol.answer(execute(Request.Builder().url(ApiProtocol.endpoint(settings.baseUrl, "chat/completions"))
-            .header("Authorization", "Bearer $key").post(body).build()))
+        return execute(Request.Builder().url(ApiProtocol.endpoint(settings.baseUrl, "chat/completions"))
+            .header("Authorization", "Bearer $key").post(body).build())
     }
     private suspend fun execute(request: Request): String = suspendCancellableCoroutine { continuation ->
         val call = client.newCall(request)

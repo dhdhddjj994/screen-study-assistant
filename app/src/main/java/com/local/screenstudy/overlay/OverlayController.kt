@@ -1,5 +1,7 @@
 package com.local.screenstudy.overlay
 
+import com.local.screenstudy.displayBounds
+
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -57,24 +59,28 @@ class OverlayController(private val context: Context, private val graph: StudyGr
             val automatic=!graph.state.value.automaticMode
             graph.setAutomaticMode(automatic)
             performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-            Toast.makeText(context,if(automatic) "自动模式 · 点击开始" else "手动模式 · 点击扫描",Toast.LENGTH_SHORT).show()
+            Toast.makeText(context,if(automatic) "自动模式 · 悬浮球已隐藏，长按音量加或通过通知开始" else "手动模式 · 点击扫描",Toast.LENGTH_SHORT).show()
             true
         }
     }
     private val orbParams=params(dp(52),dp(52)).apply { x=0;y=dp(200) }
 
-    fun show() { if(!added) { manager.addView(orb,orbParams);added=true;reposition();drag(orb,orbParams,true) } }
+    fun show() { if(!added) { updateOrbVisibility();manager.addView(orb,orbParams);added=true;reposition();drag(orb,orbParams,true) } }
     fun reposition() {
-        val bounds=manager.currentWindowMetrics.bounds
+        val bounds=manager.displayBounds()
         orbParams.x=if(prefs.getBoolean("right",true)) bounds.width()-dp(60) else dp(8)
         orbParams.y=(prefs.getFloat("vertical",.45f)*bounds.height()).toInt().coerceIn(dp(36),maxOf(dp(36),bounds.height()-dp(110)))
         if(added) runCatching { manager.updateViewLayout(orb,orbParams) }
         removePanel()
     }
-    fun setScreenVisible(value: Boolean) { screenVisible=value;if(!value) removePanel();restoreAfterCapture() }
+    fun setScreenVisible(value: Boolean) { screenVisible=value;if(!value) removePanel();updateOrbVisibility() }
     fun hideForCapture() { hidden=true;orb.visibility=View.INVISIBLE;removePanel() }
-    fun restoreAfterCapture() { hidden=false;if(added && cropView==null) orb.visibility=if(screenVisible) View.VISIBLE else View.INVISIBLE }
+    fun restoreAfterCapture() { hidden=false;updateOrbVisibility() }
+    private fun updateOrbVisibility(state: SessionState=graph.state.value) {
+        orb.visibility=if(!state.automaticMode && !hidden && screenVisible && cropView==null) View.VISIBLE else View.INVISIBLE
+    }
     fun render(state: SessionState) {
+        updateOrbVisibility(state)
         orb.text=when {state.autoActive -> "暂停";state.busy -> "取消";state.automaticMode -> "自动";else -> "扫描" }
         orb.contentDescription=(when {state.autoActive -> "自动作答运行中，点击暂停";state.busy -> "点击取消当前扫描";state.automaticMode -> "点击开始自动作答";else -> "点击扫描当前屏幕"})+
             if(state.automaticMode) "，长按切换手动模式" else "，长按切换自动模式"
@@ -97,7 +103,7 @@ class OverlayController(private val context: Context, private val graph: StudyGr
         val scroll=ScrollView(context)
         val answerView=label(state.answer,if(state.answer.length<14) 28 else 18,text).apply { setTextIsSelectable(true);setPadding(0,dp(12),0,dp(12)) }
         scroll.addView(answerView)
-        val maxHeight=(manager.currentWindowMetrics.bounds.height()*.42f).toInt()
+        val maxHeight=(manager.displayBounds().height()*.42f).toInt()
         answerView.measure(View.MeasureSpec.makeMeasureSpec(panelWidth()-dp(36),View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED))
         box.addView(scroll,LinearLayout.LayoutParams(-1,min(answerView.measuredHeight,maxHeight)))
         box.addView(row(button("复制",true) { graph.copyAnswer() },button("重扫") { removePanel();graph.scan() },button("收起") { removePanel() }))
@@ -131,12 +137,12 @@ class OverlayController(private val context: Context, private val graph: StudyGr
     private fun launch(type: Class<*>) { context.startActivity(Intent(context,type).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     private fun attachPanel(box: LinearLayout, handle: View) {
         removePanel();panel=box
-        val bounds=manager.currentWindowMetrics.bounds
+        val bounds=manager.displayBounds()
         val p=params(panelWidth(),WindowManager.LayoutParams.WRAP_CONTENT).apply { x=(bounds.width()-width)/2;y=maxOf(dp(40),min(orbParams.y,bounds.height()-dp(390))) }
         manager.addView(box,p);drag(handle,p,false,box)
     }
     private fun panelBox()=LinearLayout(context).apply { orientation=LinearLayout.VERTICAL;setPadding(dp(18),dp(14),dp(18),dp(14));background=round(Color.rgb(43,40,36),20);elevation=dp(8).toFloat() }
-    private fun panelWidth()=min(dp(340),manager.currentWindowMetrics.bounds.width()-dp(24))
+    private fun panelWidth()=min(dp(340),manager.displayBounds().width()-dp(24))
     private fun label(value: String,size: Int,color: Int)=TextView(context).apply { text=value;textSize=size.toFloat();setTextColor(color);setLineSpacing(dp(3).toFloat(),1f) }
     private fun button(value: String,primary: Boolean=false,action: ()->Unit)=Button(context).apply {
         text=value;textSize=14f;isAllCaps=false;minHeight=dp(48);minimumWidth=0;setPadding(dp(10),0,dp(10),0)
@@ -164,7 +170,7 @@ class OverlayController(private val context: Context, private val graph: StudyGr
                 MotionEvent.ACTION_MOVE -> {
                     if(abs(event.rawX-x)>dp(8)||abs(event.rawY-y)>dp(8)) { moving=true;handler.removeCallbacks(longPress) }
                     if(moving) {
-                        val bounds=manager.currentWindowMetrics.bounds
+                        val bounds=manager.displayBounds()
                         p.x=(originalX+event.rawX-x).toInt().coerceIn(0,maxOf(0,bounds.width()-target.width))
                         p.y=(originalY+event.rawY-y).toInt().coerceIn(0,maxOf(0,bounds.height()-target.height-dp(32)))
                         runCatching { manager.updateViewLayout(target,p) }
@@ -173,7 +179,7 @@ class OverlayController(private val context: Context, private val graph: StudyGr
                 MotionEvent.ACTION_UP -> {
                     handler.removeCallbacks(longPress)
                     if(moving&&snap) {
-                        val bounds=manager.currentWindowMetrics.bounds;val right=p.x+dp(26)>bounds.width()/2
+                        val bounds=manager.displayBounds();val right=p.x+dp(26)>bounds.width()/2
                         p.x=if(right) bounds.width()-dp(60) else dp(8)
                         prefs.edit().putBoolean("right",right).putFloat("vertical",p.y.toFloat()/bounds.height()).apply()
                         runCatching { manager.updateViewLayout(target,p) }

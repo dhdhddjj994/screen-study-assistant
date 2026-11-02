@@ -31,9 +31,8 @@ internal class CapturePipeline(
                 val result=CaptureResult.Image(frame,source.name,source.displayCoordinates,text)
                 bitmap=null // Transfer ownership only after the whole source succeeded.
                 return result
-            } catch(e: CaptureFailure) {
-                if(e.code==AccessibilityService.ERROR_TAKE_SCREENSHOT_SECURE_WINDOW)
-                    return CaptureResult.Blocked("此页面受系统保护，无法截屏；可手动输入题目")
+            } catch(_: CaptureFailure) {
+                // A protected-window error belongs to this source. Try the other configured sources.
             } catch(e: CancellationException) {throw e}
             catch(_: Exception) { /* The next source has an independent failure boundary. */ }
             finally {bitmap?.recycle()}

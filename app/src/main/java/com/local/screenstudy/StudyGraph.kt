@@ -10,6 +10,7 @@ import com.local.screenstudy.agent.AgentClient
 import com.local.screenstudy.agent.ApiProtocol
 import com.local.screenstudy.agent.ApiException
 import com.local.screenstudy.automation.AutomationRunner
+import com.local.screenstudy.automation.AutomationDevice
 import com.local.screenstudy.capture.CaptureResult
 import com.local.screenstudy.capture.CaptureRouter
 import com.local.screenstudy.capture.ContentPreparer
@@ -65,13 +66,13 @@ class StudyGraph(private val context: Context) {
         state.update { it.copy(paused=pause) }
     }
     fun setAutomaticMode(enabled: Boolean) {
-        cancel(if(enabled) "自动模式已开启，回到题目页面后点悬浮球开始" else "已切换为手动扫描")
+        cancel(if(enabled) "自动模式已开启，悬浮球已隐藏；回到题目后长按音量加或通过通知开始" else "已切换为手动扫描")
         state.update { it.copy(automaticMode=enabled,paused=false,autoStep=0,autoTrace=emptyList()) }
         scope.launch { settings.save(settings.settings.value.copy(automaticMode=enabled)) }
     }
     fun onOrbClick() {
         if(state.value.busy) {
-            cancel(if(state.value.autoActive) "自动作答已暂停，点击悬浮球可重新开始" else "已取消当前扫描，点击可重新开始")
+            cancel(if(state.value.autoActive) "自动作答已暂停，长按音量加或通过通知可重新开始" else "已取消当前扫描，点击可重新开始")
             return
         }
         state.update {it.copy(paused=false)}
@@ -85,6 +86,8 @@ class StudyGraph(private val context: Context) {
         task=scope.launch {
             try {
                 val config=validate()
+                // Reject unsupported pages before announcing that automation is running.
+                AutomationDevice(context).observe()
                 state.update {it.copy(autoActive=true,autoStep=0,autoTrace=emptyList(),phase=Phase.REQUESTING,message="自动作答正在开始",answer="",copyMessage="")}
                 val key=withContext(Dispatchers.IO) {credentials.read(config.baseUrl)}
                 val runner=AutomationRunner(context,agent,

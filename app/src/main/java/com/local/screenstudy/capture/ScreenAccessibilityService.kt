@@ -1,5 +1,7 @@
 package com.local.screenstudy.capture
 
+import com.local.screenstudy.displayBounds
+
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Bitmap
 import android.graphics.Rect
@@ -45,6 +47,7 @@ class ScreenAccessibilityService : AccessibilityService() {
             finally {@Suppress("DEPRECATION") root?.recycle()}
         }
 
+    @androidx.annotation.RequiresApi(30)
     suspend fun screenshot(windowId: Int? = targetWindow()?.id): Bitmap = suspendCancellableCoroutine { cont ->
         val callback = object : TakeScreenshotCallback {
             override fun onSuccess(result: ScreenshotResult) {
@@ -79,7 +82,7 @@ class ScreenAccessibilityService : AccessibilityService() {
         val stack = ArrayDeque<AccessibilityNodeInfo>()
         stack.add(root)
         var visited = 0
-        val viewport = getSystemService(android.view.WindowManager::class.java).maximumWindowMetrics.bounds
+        val viewport = getSystemService(android.view.WindowManager::class.java).displayBounds(maximum = true)
         var chars=0
         try {
             while(stack.isNotEmpty() && visited++ < 1800 && chars < 16000) {
@@ -89,7 +92,8 @@ class ScreenAccessibilityService : AccessibilityService() {
                     if(node.isPassword || sensitive) continue
                     val bounds = Rect().also(node::getBoundsInScreen)
                     if(node.isVisibleToUser && Rect.intersects(viewport,bounds)) {
-                        val value=listOfNotNull(node.text,node.contentDescription,node.hintText,node.stateDescription)
+                        val value=listOfNotNull(node.text,node.contentDescription,node.hintText,
+                            if(Build.VERSION.SDK_INT>=30) node.stateDescription else null)
                             .map {it.toString().trim()}.filter {it.isNotBlank()}.distinct().joinToString(" ").take(1200)
                         if(value.isNotBlank() && lines.lastOrNull()!=value) {lines.add(value);chars+=value.length}
                     }

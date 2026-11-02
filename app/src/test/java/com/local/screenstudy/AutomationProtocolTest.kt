@@ -64,4 +64,21 @@ class AutomationProtocolTest {
         val guard=ProgressGuard()
         repeat(50) { guard.record("question$it",AgentAction(ActionKind.TAP,target="0.1",purpose="answer",summary="选择"),true) }
     }
+    @Test fun formatFeedbackNamesTheInvalidInputFieldWithoutEchoingResponse() {
+        val invalid="""{"action":"input","purpose":"answer","target":"0.2","text":42,"summary":"private-content"}"""
+        try {AutomationProtocol.parse(invalid);fail("Expected rejection")}
+        catch(e: StudyException) {
+            assertTrue(e.userMessage.contains("text 必须为字符串"))
+            assertFalse(e.userMessage.contains("private-content"))
+        }
+        val noTarget="""{"action":"input","purpose":"answer","text":"42","summary":"填写"}"""
+        try {AutomationProtocol.parse(noTarget);fail("Expected rejection")}
+        catch(e: StudyException) {assertTrue(e.userMessage.contains("editable 控件 target"))}
+    }
+    @Test fun scrollContextKeepsHiddenQuestionAndSelectionWithoutActionableIds() {
+        val context=screen.copy(nodes=listOf(button.copy(checked=true),field)).scrollContext()
+        assertTrue(context.contains("B. 42 [checked=true]"))
+        assertFalse(context.contains("0.1"))
+        assertTrue(screen.copy(nodes=listOf(button.copy(text="x".repeat(9000)))).scrollContext().length<=6000)
+    }
 }

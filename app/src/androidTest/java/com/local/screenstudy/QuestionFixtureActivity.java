@@ -14,6 +14,7 @@ public class QuestionFixtureActivity extends Activity {
     @Override public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         if(getIntent().getBooleanExtra("secure",false)) getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        if(getIntent().getBooleanExtra("repeat",false)) {repeatedQuiz();return;}
         if(getIntent().getBooleanExtra("auto",false)) {quiz();return;}
         if(getIntent().getBooleanExtra("gestures",false)) {gestures();return;}
         if(getIntent().getBooleanExtra("stuck",false)) {stuck();return;}
@@ -159,5 +160,32 @@ public class QuestionFixtureActivity extends Activity {
         LinearLayout box=column();box.addView(label("自造题 · 故障反馈验证",18));box.addView(label("单选：9 × 9 = ?",22));
         box.addView(button("A. 81",()->{}));box.addView(button("B. 18",()->{}));
         box.addView(label("选择正确答案后自动进入下一题。",18));setContentView(box);
+    }
+    /** Repeated structure, different answers and shuffled option positions; no production test hooks. */
+    private void repeatedQuiz() {
+        LinearLayout box=column();
+        box.addView(label("自造题 · 流程复用验收",18));
+        if(page>=6) {
+            box.addView(label("全部完成\n正确："+passed+" / 6\n错误提交："+errors+"\n没有更多题目。",26));
+            setContentView(box);return;
+        }
+        int left=3+page*2,right=4+page,answer=left+right;
+        box.addView(label("第 "+(page+1)+" / 6 题 · 单选\n"+left+" + "+right+" = ?",22));
+        if(getIntent().getBooleanExtra("changes",false) && page==2) box.addView(label("此题重新布局，必须重新确认选项。",17));
+        RadioGroup group=new RadioGroup(this);
+        int correct=page%3;
+        for(int i=0;i<3;i++) {
+            RadioButton choice=new RadioButton(this);choice.setId(200+i);
+            choice.setText((char)('A'+i)+". "+(i==correct?answer:answer+i+1));
+            choice.setTextSize(23);choice.setTextColor(Color.BLACK);choice.setMinHeight(dp(52));group.addView(choice);
+        }
+        box.addView(group);
+        TextView error=label("",18);
+        box.addView(button("提交并下一题",()->{
+            if(getIntent().getBooleanExtra("stall",false)) return;
+            if(group.getCheckedRadioButtonId()==200+correct){passed++;page++;repeatedQuiz();}
+            else {errors++;error.setText("答案不正确，请重新选择");}
+        }));
+        box.addView(error);setContentView(box);
     }
 }

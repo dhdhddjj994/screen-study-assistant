@@ -8,6 +8,8 @@ data class AppSettings(
     val consentOrigin: String = "",
     val automaticMode: Boolean = false,
     val volumeKeyShortcut: Boolean = true,
+    val rootMethod: String = "PNG",
+    val rootFirst: Boolean = true,
 )
 
 enum class Phase { IDLE, CAPTURING, PREPARING, REQUESTING, COMPLETED, NEEDS_PERMISSION, FAILED }
