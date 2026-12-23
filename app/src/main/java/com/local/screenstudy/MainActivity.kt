@@ -155,23 +155,24 @@ class MainActivity : ComponentActivity() {
     @Composable private fun Home(config: AppSettings,session: SessionState,consent: Boolean,disclose: ()->Unit) {
         val tick=resumeTick
         val canOverlay=remember(tick){Settings.canDrawOverlays(this)}
+        val needsOverlayPermission=!config.stealthMode && !canOverlay
         Heading(if(config.automaticMode) "自主判断 · 连续作答" else "点按识别 · 只显示答案","屏幕学习助手")
         Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface,RoundedCornerShape(20.dp)).padding(20.dp),verticalArrangement=Arrangement.spacedBy(14.dp)) {
             Text(if(session.running) "● 助手正在运行" else "准备开始",color=MaterialTheme.colorScheme.primary,style=MaterialTheme.typography.labelLarge)
-            Text(when{session.paused->"已暂停";session.running->if(config.automaticMode) "自动模式 · 悬浮球已隐藏" else "悬浮球已启用";else->"助手未启用"},style=MaterialTheme.typography.headlineSmall)
-            Text(if(config.automaticMode) "回到题目页面，长按音量加 1 秒或点击通知中的「开始作答」。再次长按或点击通知中的「暂停作答」即可暂停，悬浮球始终隐藏。" else "点击悬浮球识别，答案完成后自动展开并复制。",color=MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(when{session.paused->"已暂停";session.running->when{config.stealthMode->"无痕助手已启用";config.automaticMode->"自动模式 · 悬浮球已隐藏";else->"悬浮球已启用"};else->"助手未启用"},style=MaterialTheme.typography.headlineSmall)
+            Text(when{config.stealthMode->"无痕模式 · 启用后返回题目页面，屏幕出现无痕悬浮球：先截屏，再发送给 AI，答案在浮窗内显示并复制。";config.automaticMode->"回到题目页面，长按音量加 1 秒或点击通知中的「开始作答」。再次长按或点击通知中的「暂停作答」即可暂停，悬浮球始终隐藏。";else->"点击悬浮球识别，答案完成后自动展开并复制。"},color=MaterialTheme.colorScheme.onSurfaceVariant)
             Button(onClick={
                 when {
                     !consent -> disclose()
                     !graph.credentials.hasKey(config.baseUrl) -> { tab="connection";graph.report("请先保存 API Key") }
-                    !canOverlay -> permission(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,true)
+                    needsOverlayPermission -> permission(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,true)
                     session.running -> {if(session.paused) graph.togglePause() else moveTaskToBack(true)}
                     else -> {
-                        try { ContextCompat.startForegroundService(this@MainActivity,Intent(this@MainActivity,AssistantForegroundService::class.java));graph.report(if(config.automaticMode) "助手已开启，悬浮球已隐藏；返回题目后长按音量加或通过通知开始" else "悬浮球已开启，返回题目页面后点击扫描") }
+                        try { ContextCompat.startForegroundService(this@MainActivity,Intent(this@MainActivity,AssistantForegroundService::class.java));graph.report(when{config.stealthMode->"无痕助手已开启，返回题目页面后使用悬浮球";config.automaticMode->"助手已开启，悬浮球已隐藏；返回题目后长按音量加或通过通知开始";else->"悬浮球已开启，返回题目页面后点击扫描"}) }
                         catch(_: Exception) {graph.report("无法启动助手，请检查后台运行设置")}
                     }
                 }
-            },modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)) { Text(when{!consent->"阅读说明并启用";!canOverlay->"允许显示悬浮窗";session.paused->"恢复助手";session.running->"返回题目页面";else->"启用助手"}) }
+            },modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)) { Text(when{!consent->"阅读说明并启用";needsOverlayPermission->"允许显示悬浮窗";session.paused->"恢复助手";session.running->"返回题目页面";config.stealthMode->"启用无痕助手";else->"启用助手"}) }
         }
         Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface,RoundedCornerShape(20.dp)).padding(18.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) {
@@ -182,8 +183,20 @@ class MainActivity : ComponentActivity() {
             Text("手动模式可长按悬浮球进入自动模式；自动模式隐藏悬浮球，可通过此处开关或通知中的工具切回手动。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.primary)
             if(config.automaticMode) Text("无题可答、反复失败、切换应用或锁屏时暂停。停止原因显示在此页和运行通知中。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface,RoundedCornerShape(20.dp)).padding(18.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) {
+                Text("无痕模式（实验性）",style=MaterialTheme.typography.titleMedium)
+                Switch(config.stealthMode,onCheckedChange={value->lifecycleScope.launch {
+                    if(session.running) stopService(Intent(this@MainActivity,AssistantForegroundService::class.java))
+                    if(value) graph.setAutomaticMode(false)
+                    graph.settings.save(graph.settings.settings.value.copy(stealthMode=value))
+                    graph.cancel(if(value) "无痕模式已开启" else "无痕模式已关闭")
+                }})
+            }
+            Text("悬浮窗由 Root 原生进程直接渲染，不经过系统窗口列表，普通应用无法检测；截屏仅走 Root 通道，不触发应用层检测。需要 Root；建议 Android 12+（低于 12 时浮层可能被截进截图）。开启后自动作答不可用。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         Text(if(config.volumeKeyShortcut) "快捷操作：长按音量加 1 秒开始 / 暂停，需要开启增强识别。" else "音量键快捷操作已关闭，可在设置中开启。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-        if(session.running) OutlinedButton(onClick={openOverlayTools()},modifier=Modifier.fillMaxWidth()) {Text("悬浮球工具")}
+        if(session.running && !config.stealthMode) OutlinedButton(onClick={openOverlayTools()},modifier=Modifier.fillMaxWidth()) {Text("悬浮球工具")}
         InfoRow("当前模型",config.model)
         InfoRow("图片理解",if(config.visionVerified) "已通过能力测试" else "未验证，使用本地 OCR")
         InfoRow("增强识别",if(ScreenAccessibilityService.current!=null) "已连接" else "未开启")
@@ -270,8 +283,8 @@ class MainActivity : ComponentActivity() {
         val tick=resumeTick
         val projection by graph.projectionActive.collectAsStateWithLifecycle()
         Heading("让识别有备用路径","识别与权限")
-        InfoRow("显示悬浮窗",if(remember(tick){Settings.canDrawOverlays(this)}) "已允许" else "未允许")
-        OutlinedButton(onClick={permission(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,true)},modifier=Modifier.fillMaxWidth()) {Text("打开悬浮窗设置")}
+        InfoRow("显示悬浮窗",if(config.stealthMode) "无痕模式 · 不使用系统悬浮窗" else if(remember(tick){Settings.canDrawOverlays(this)}) "已允许" else "未允许")
+        OutlinedButton(onClick={permission(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,true)},modifier=Modifier.fillMaxWidth(),enabled=!config.stealthMode) {Text("打开悬浮窗设置")}
         InfoRow("增强识别（无障碍）",if(ScreenAccessibilityService.current!=null) "已连接" else "未启用")
         Text("支持截屏与读取控件。自动模式还会执行点击、填写和滑动；长按音量加或点击通知中的「暂停作答」即可暂停。侧载安装时，系统可能要求先允许受限制的设置。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         OutlinedButton(onClick={permission(Settings.ACTION_ACCESSIBILITY_SETTINGS)},modifier=Modifier.fillMaxWidth()) {Text("打开增强识别设置")}

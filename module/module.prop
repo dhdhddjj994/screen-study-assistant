@@ -1,0 +1,6 @@
+id=screenstudy_stealth
+name=ScreenStudy 无痕浮层组件
+version=v0.1
+versionCode=1
+author=ScreenStudy
+description=为 ScreenStudy 应用提供无痕悬浮层守护进程。默认不自动启动，需在 daemon.conf 中设置 ENABLE=1。

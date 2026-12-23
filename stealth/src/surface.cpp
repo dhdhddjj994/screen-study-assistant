@@ -1,0 +1,260 @@
+#include "surface.hpp"
+
+#include <android/log.h>
+#include <android/native_window.h>
+#include <dlfcn.h>
+#include <sys/system_properties.h>
+
+#include <cinttypes>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+
+#define ST_LOG(fmt, ...) __android_log_print(ANDROID_LOG_INFO, "StealthDaemon", fmt, ##__VA_ARGS__)
+#define ST_ERR(fmt, ...) __android_log_print(ANDROID_LOG_ERROR, "StealthDaemon", fmt, ##__VA_ARGS__)
+
+namespace stealth {
+namespace {
+
+// Mimics android::sp<T> at the ABI level. A user-provided copy constructor
+// makes the type non-trivial, which forces the arm64 calling convention to
+// pass/return it through memory (sret) exactly like the real sp<T>.
+template <typename T>
+struct SP {
+    union {
+        T* ptr;
+        char pad[16];
+    };
+    SP() : ptr(nullptr) {}
+    SP(const SP& o) : ptr(o.ptr) {}
+    SP& operator=(const SP& o) { ptr = o.ptr; return *this; }
+    ~SP() {}
+    T* get() const { return ptr; }
+    explicit operator bool() const { return ptr != nullptr; }
+};
+
+// Unified shape across Android 10..16. createSurface returns sp<SurfaceControl>
+// through sret, so the compiler supplies the hidden result pointer itself.
+using SccCreateSurface = SP<void> (*)(void* thiz, void* name, uint32_t w, uint32_t h,
+                                      int32_t format, uint32_t flags, void* parent,
+                                      void* meta, uint32_t* transformHint);
+
+struct Symbols {
+    void* libgui = nullptr;
+    void* libutils = nullptr;
+
+    void (*String8C2)(void*, const char*) = nullptr;
+    void (*String8D2)(void*) = nullptr;
+    void (*RefBaseDec)(void*, const void*) = nullptr;
+
+    void (*SccC2)(void*) = nullptr;
+    void (*SccD2)(void*) = nullptr;
+    int32_t (*SccInitCheck)(void*) = nullptr;
+    SccCreateSurface create = nullptr;
+
+    void (*LayerMetaC2)(void*) = nullptr;
+
+    void (*TrxC2)(void*) = nullptr;
+    void (*TrxD2)(void*) = nullptr;
+    void* (*TrxSetLayer)(void*, const void*, int32_t) = nullptr;
+    void* (*TrxSetTrustedOverlay)(void*, const void*, bool) = nullptr;
+    void* (*TrxSetPosition)(void*, const void*, float, float) = nullptr;
+    void* (*TrxShow)(void*, const void*) = nullptr;
+    int32_t (*TrxApply)(void*, bool, bool) = nullptr;
+    SP<void> (*ScGetSurface)(void*) = nullptr;
+
+    int sdk = 0;
+
+    bool load(int apiLevel) {
+        sdk = apiLevel;
+#ifdef __LP64__
+        libgui = dlopen("/system/lib64/libgui.so", RTLD_LAZY | RTLD_LOCAL);
+        libutils = dlopen("/system/lib64/libutils.so", RTLD_LAZY | RTLD_LOCAL);
+#else
+        libgui = dlopen("/system/lib/libgui.so", RTLD_LAZY | RTLD_LOCAL);
+        libutils = dlopen("/system/lib/libutils.so", RTLD_LAZY | RTLD_LOCAL);
+#endif
+        if (!libgui || !libutils) {
+            ST_ERR("surface: private libs unavailable: %s", dlerror());
+            return false;
+        }
+#define RESOLVE(store, name, handle, symbol)                                 \
+    do {                                                                     \
+        *(void**)&(store) = dlsym((handle), (symbol));                       \
+        if ((store) == nullptr) ST_ERR("surface: missing symbol " symbol);   \
+    } while (0)
+
+        RESOLVE(String8C2, _, libutils, "_ZN7android7String8C2EPKc");
+        RESOLVE(String8D2, _, libutils, "_ZN7android7String8D2Ev");
+        RefBaseDec = (void (*)(void*, const void*))dlsym(libutils, "_ZN7android7RefBase9decStrongEPKv");
+        if (!RefBaseDec)
+            RefBaseDec = (void (*)(void*, const void*))dlsym(libutils, "_ZNK7android7RefBase9decStrongEPKv");
+        if (!RefBaseDec) ST_ERR("surface: missing RefBase::decStrong");
+
+        RESOLVE(SccC2, _, libgui, "_ZN7android21SurfaceComposerClientC2Ev");
+        RESOLVE(SccD2, _, libgui, "_ZN7android21SurfaceComposerClientD2Ev");
+        SccInitCheck = (int32_t(*)(void*))dlsym(libgui, "_ZNK7android21SurfaceComposerClient9initCheckEv");
+        if (!SccInitCheck)
+            SccInitCheck = (int32_t(*)(void*))dlsym(libgui, "_ZN7android21SurfaceComposerClient9initCheckEv");
+        if (!SccInitCheck) ST_ERR("surface: missing SurfaceComposerClient::initCheck");
+
+        const char* createSymbol = nullptr;
+        if (sdk <= 28) {
+            ST_ERR("surface: Android 9 and below is not supported");
+            return false;
+        } else if (sdk == 29) {
+            createSymbol = "_ZN7android21SurfaceComposerClient13createSurfaceERKNS_7String8EjjijPNS_14SurfaceControlENS_13LayerMetadataE";
+        } else if (sdk == 30) {
+            createSymbol = "_ZN7android21SurfaceComposerClient13createSurfaceERKNS_7String8EjjijPNS_14SurfaceControlENS_13LayerMetadataEPj";
+        } else if (sdk == 31 || sdk == 32 || sdk == 33) {
+            createSymbol = "_ZN7android21SurfaceComposerClient13createSurfaceERKNS_7String8EjjijRKNS_2spINS_7IBinderEEENS_13LayerMetadataEPj";
+        } else {
+            createSymbol = "_ZN7android21SurfaceComposerClient13createSurfaceERKNS_7String8EjjiiRKNS_2spINS_7IBinderEEENS_3gui13LayerMetadataEPj";
+        }
+        create = (SccCreateSurface)dlsym(libgui, createSymbol);
+        if (!create) {
+            ST_ERR("surface: missing createSurface for SDK %d", sdk);
+            return false;
+        }
+        if (sdk >= 29 && sdk <= 33) {
+            RESOLVE(LayerMetaC2, _, libgui, "_ZN7android13LayerMetadataC2Ev");
+        } else {
+            RESOLVE(LayerMetaC2, _, libgui, "_ZN7android3gui13LayerMetadataC2Ev");
+        }
+
+        RESOLVE(TrxC2, _, libgui, "_ZN7android21SurfaceComposerClient11TransactionC2Ev");
+        RESOLVE(TrxD2, _, libgui, "_ZN7android21SurfaceComposerClient11TransactionD2Ev");
+        RESOLVE(TrxSetLayer, _, libgui, "_ZN7android21SurfaceComposerClient11Transaction7setLayerERKNS_2spINS_14SurfaceControlEEEi");
+        RESOLVE(TrxSetPosition, _, libgui, "_ZN7android21SurfaceComposerClient11Transaction11setPositionERKNS_2spINS_14SurfaceControlEEEff");
+        RESOLVE(TrxShow, _, libgui, "_ZN7android21SurfaceComposerClient11Transaction4showERKNS_2spINS_14SurfaceControlEEE");
+        TrxApply = (int32_t(*)(void*, bool, bool))dlsym(libgui, "_ZN7android21SurfaceComposerClient11Transaction5applyEbb");
+        if (!TrxApply)
+            TrxApply = (int32_t(*)(void*, bool, bool))dlsym(libgui, "_ZN7android21SurfaceComposerClient11Transaction5applyEb");
+        if (!TrxApply) ST_ERR("surface: missing Transaction::apply");
+        if (sdk >= 31) {
+            TrxSetTrustedOverlay = (void* (*)(void*, const void*, bool))dlsym(
+                libgui, "_ZN7android21SurfaceComposerClient11Transaction17setTrustedOverlayERKNS_2spINS_14SurfaceControlEEEb");
+            if (!TrxSetTrustedOverlay) ST_ERR("surface: missing setTrustedOverlay (SDK %d)", sdk);
+        }
+        ScGetSurface = (SP<void> (*)(void*))dlsym(libgui, "_ZNK7android14SurfaceControl10getSurfaceEv");
+        if (!ScGetSurface)
+            ScGetSurface = (SP<void> (*)(void*))dlsym(libgui, "_ZN7android14SurfaceControl10getSurfaceEv");
+        if (!ScGetSurface) ST_ERR("surface: missing SurfaceControl::getSurface");
+#undef RESOLVE
+        return create && SccC2 && SccD2 && SccInitCheck && TrxC2 && TrxD2 &&
+               TrxSetLayer && TrxSetPosition && TrxShow && TrxApply && ScGetSurface;
+    }
+
+    void close() {
+        if (libgui) dlclose(libgui);
+        if (libutils) dlclose(libutils);
+        libgui = libutils = nullptr;
+    }
+};
+
+struct Handle {
+    Symbols sym;
+    char client[128];
+    char name8[24];
+    char meta[128];
+    SP<void> sc;
+    SP<void> surface;
+    bool created = false;
+};
+
+Handle* g_handle = nullptr;
+
+int systemSdk() {
+    char buf[PROP_VALUE_MAX] = {0};
+    if (__system_property_get("ro.build.version.sdk", buf) > 0) return atoi(buf);
+    return 0;
+}
+
+}  // namespace
+
+ANativeWindow* surface_create(int sdk, const char* layerName, uint32_t width, uint32_t height) {
+    if (g_handle) {
+        ST_ERR("surface: already created");
+        return nullptr;
+    }
+    if (sdk <= 0) sdk = systemSdk();
+    auto* h = new Handle();
+    memset(h->client, 0, sizeof(h->client));
+    memset(h->name8, 0, sizeof(h->name8));
+    memset(h->meta, 0, sizeof(h->meta));
+    if (!h->sym.load(sdk)) {
+        delete h;
+        return nullptr;
+    }
+    h->sym.SccC2(h->client);
+    if (h->sym.SccInitCheck(h->client) != 0) {
+        ST_ERR("surface: SurfaceComposerClient init failed");
+        h->sym.SccD2(h->client);
+        h->sym.close();
+        delete h;
+        return nullptr;
+    }
+    h->sym.String8C2(h->name8, layerName);
+    if (h->sym.LayerMetaC2) h->sym.LayerMetaC2(h->meta);
+    uint32_t transformHint = 0;
+    h->sc = h->sym.create(h->client, h->name8, width, height,
+                          /*PIXEL_FORMAT_RGBA_8888*/ 1, /*flags*/ 0,
+                          /*parent*/ nullptr, h->meta,
+                          h->sym.sdk >= 30 ? &transformHint : nullptr);
+    if (!h->sc) {
+        ST_ERR("surface: createSurface failed");
+        h->sym.String8D2(h->name8);
+        h->sym.SccD2(h->client);
+        h->sym.close();
+        delete h;
+        return nullptr;
+    }
+    h->surface = h->sym.ScGetSurface(h->sc.get());
+    if (!h->surface) {
+        ST_ERR("surface: getSurface failed");
+        if (h->sym.RefBaseDec) h->sym.RefBaseDec(h->sc.get(), nullptr);
+        h->sym.String8D2(h->name8);
+        h->sym.SccD2(h->client);
+        h->sym.close();
+        delete h;
+        return nullptr;
+    }
+
+    char trx[256];
+    memset(trx, 0, sizeof(trx));
+    h->sym.TrxC2(trx);
+    h->sym.TrxSetLayer(trx, &h->sc, INT32_MAX - 100);
+    h->sym.TrxSetPosition(trx, &h->sc, 0.0f, 0.0f);
+    if (h->sym.sdk >= 31 && h->sym.TrxSetTrustedOverlay) {
+        h->sym.TrxSetTrustedOverlay(trx, &h->sc, true);
+        ST_LOG("surface: trusted overlay enabled");
+    } else {
+        ST_ERR("surface: SDK %d has no trusted overlay; the layer will appear in screenshots", h->sym.sdk);
+    }
+    h->sym.TrxShow(trx, &h->sc);
+    h->sym.TrxApply(trx, true, false);
+    h->sym.TrxD2(trx);
+
+    ANativeWindow* anw = reinterpret_cast<ANativeWindow*>(h->surface.get());
+    if (anw) ANativeWindow_setBuffersGeometry(anw, width, height, WINDOW_FORMAT_RGBA_8888);
+    h->created = true;
+    g_handle = h;
+    ST_LOG("surface: layer '%s' created %ux%u", layerName, width, height);
+    return anw;
+}
+
+void surface_release(ANativeWindow*) {
+    Handle* h = g_handle;
+    g_handle = nullptr;
+    if (!h) return;
+    if (h->created && h->sym.RefBaseDec) {
+        if (h->surface) h->sym.RefBaseDec(h->surface.get(), nullptr);
+        if (h->sc) h->sym.RefBaseDec(h->sc.get(), nullptr);
+    }
+    h->sym.String8D2(h->name8);
+    h->sym.SccD2(h->client);
+    h->sym.close();
+    delete h;
+}
+
+}  // namespace stealth

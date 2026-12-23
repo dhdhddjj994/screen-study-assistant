@@ -20,6 +20,7 @@ import com.local.screenstudy.capture.ScreenTextRecognizer
 import com.local.screenstudy.overlay.OverlayController
 import com.local.screenstudy.storage.CredentialStore
 import com.local.screenstudy.storage.SettingsStore
+import com.local.screenstudy.stealth.StealthBridge
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -42,7 +43,12 @@ class StudyGraph(private val context: Context) {
     val agent = AgentClient()
     val state = MutableStateFlow(SessionState())
     val projectionActive = MutableStateFlow(false)
+    val stealthActive = MutableStateFlow(false)
     var overlay: OverlayController? = null
+    var stealthBridge: StealthBridge? = null
+    private var stealthBitmap: Bitmap? = null
+    private var stealthObserver: Job? = null
+    private var stealthStarting = false
     private val gate = RequestGate()
     private var task: Job? = null
     private val prompt by lazy { context.assets.open("answer-only-prompt.txt").bufferedReader().use { it.readText() } }
@@ -65,6 +71,107 @@ class StudyGraph(private val context: Context) {
         if(pause) context.stopService(Intent(context,ProjectionForegroundService::class.java))
         state.update { it.copy(paused=pause) }
     }
+
+    fun startStealth(onResult: (Boolean, String) -> Unit) {
+        if (stealthStarting) return
+        if (stealthBridge?.active == true) {
+            onResult(true, "")
+            return
+        }
+        stealthStarting = true
+        stopStealth()
+        val bridge = StealthBridge(context)
+        stealthBridge = bridge
+        bridge.onEvent = { line -> handleStealthLine(line) }
+        bridge.start { ok, message ->
+            stealthStarting = false
+            if (ok) {
+                stealthActive.value = true
+                state.update { it.copy(running = true, paused = false, phase = Phase.IDLE, message = "无痕助手已开启，点击悬浮球开始") }
+                stealthObserver?.cancel()
+                stealthObserver = scope.launch { state.collect { bridge.pushState(it) } }
+            } else {
+                stealthBridge = null
+                stealthActive.value = false
+            }
+            onResult(ok, message)
+        }
+    }
+
+    fun stopStealth() {
+        stealthObserver?.cancel()
+        stealthObserver = null
+        stealthBridge?.stop()
+        stealthBridge = null
+        stealthActive.value = false
+        recycleStealthBitmap()
+    }
+
+    private fun recycleStealthBitmap() {
+        stealthBitmap?.let { if (!it.isRecycled) it.recycle() }
+        stealthBitmap = null
+    }
+
+    private fun handleStealthLine(line: String) {
+        when {
+            line == "DISCONNECTED" -> {
+                report("无痕组件连接中断")
+                stealthActive.value = false
+                state.update { it.copy(running = false) }
+            }
+            line.startsWith("BTN ") -> when (line.substring(4)) {
+                "capture" -> stealthCapture()
+                "send" -> stealthSend()
+                "copy" -> {
+                    copyAnswer()
+                    stealthBridge?.sendB64("COPY", state.value.copyMessage)
+                }
+                "close" -> Unit
+                else -> Unit
+            }
+            line == "ORB_TAP" -> Unit
+            line == "PANEL_CLOSED" -> Unit
+            else -> Unit
+        }
+    }
+
+    /** Manual stealth step 1: capture the screen through the root-only channel. */
+    fun stealthCapture() {
+        if (state.value.busy || stealthBridge?.active != true) return
+        launchRequest {
+            id, config ->
+            state.update { it.copy(phase = Phase.CAPTURING, message = "无痕截屏中", answer = "", copyMessage = "") }
+            val result = CaptureRouter(context).capture(
+                null,
+                rootOnly = true,
+                requireText = !config.visionVerified,
+                hideOverlay = {},
+                restoreOverlay = {},
+            )
+            when (result) {
+                is CaptureResult.Image -> {
+                    recycleStealthBitmap()
+                    stealthBitmap = result.bitmap
+                    if (gate.isCurrent(id)) {
+                        state.update { it.copy(phase = Phase.CAPTURED, message = "已截取，点击发送给 AI") }
+                    }
+                }
+                is CaptureResult.Blocked -> throw StudyException(result.reason)
+                else -> throw StudyException("无痕截屏未成功，请检查 Root 截图通道")
+            }
+        }
+    }
+
+    /** Manual stealth step 2: send the held screenshot to the configured AI. */
+    fun stealthSend() {
+        val bitmap = stealthBitmap ?: run {
+            report("请先点击截屏")
+            return
+        }
+        if (state.value.busy) return
+        launchRequest { id, config -> solveImage(id, config, bitmap, "无痕截屏") }
+    }
+
     fun setAutomaticMode(enabled: Boolean) {
         cancel(if(enabled) "自动模式已开启，悬浮球已隐藏；回到题目后长按音量加或通过通知开始" else "已切换为手动扫描")
         state.update { it.copy(automaticMode=enabled,paused=false,autoStep=0,autoTrace=emptyList()) }

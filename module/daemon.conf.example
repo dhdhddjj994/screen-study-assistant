@@ -1,0 +1,5 @@
+# Copy to daemon.conf and set ENABLE=1 to auto-start the overlay at boot
+# (experimental; the app is normally the one that starts the daemon).
+ENABLE=0
+PORT=42077
+TOKEN=screenstudy

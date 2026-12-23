@@ -28,8 +28,12 @@ class AssistantForegroundService : Service() {
         override fun onReceive(context: Context, intent: Intent) {
             if(intent.action == Intent.ACTION_SCREEN_OFF) {
                 graph.cancel("手机已锁定"); overlay?.setScreenVisible(false)
+                graph.stealthBridge?.send("HIDE")
                 stopService(Intent(context,ProjectionForegroundService::class.java))
-            } else if(intent.action == Intent.ACTION_USER_PRESENT) overlay?.setScreenVisible(true)
+            } else if(intent.action == Intent.ACTION_USER_PRESENT) {
+                overlay?.setScreenVisible(true)
+                graph.stealthBridge?.send("SHOW")
+            }
         }
     }
     override fun onBind(intent: Intent?): IBinder?=null
@@ -42,6 +46,17 @@ class AssistantForegroundService : Service() {
         if(intent?.action == "STOP") { stopSelf(); return START_NOT_STICKY }
         if(intent?.action == "PAUSE") { graph.togglePause(); return START_NOT_STICKY }
         if(intent?.action == "AUTO_TOGGLE") { if(graph.state.value.running && graph.state.value.automaticMode) graph.onOrbClick(); return START_NOT_STICKY }
+        if(graph.settings.settings.value.stealthMode) {
+            if(graph.stealthActive.value) { graph.report("无痕助手已在运行"); return START_NOT_STICKY }
+            graph.startStealth { ok,message ->
+                if(!ok) { graph.report(message); stopSelf() } else graph.running(true)
+            }
+            scope.launch { graph.state.collect {
+                try { getSystemService(NotificationManager::class.java).notify(101,ServiceNotifications.assistant(this@AssistantForegroundService,it)) }
+                catch(_: Exception) { graph.report("通知服务异常");stopSelf() }
+            } }
+            return START_NOT_STICKY
+        }
         if(!Settings.canDrawOverlays(this)) { graph.report("请先允许显示悬浮窗"); stopSelf(); return START_NOT_STICKY }
         if(overlay == null) {
             try {
@@ -64,6 +79,7 @@ class AssistantForegroundService : Service() {
         scope.cancel()
         graph.cancel("已停止"); graph.running(false)
         graph.overlay=null;overlay?.destroy();overlay=null
+        graph.stopStealth()
         stopService(Intent(this,ProjectionForegroundService::class.java))
         runCatching { unregisterReceiver(lockReceiver) }
         stopForeground(STOP_FOREGROUND_REMOVE)

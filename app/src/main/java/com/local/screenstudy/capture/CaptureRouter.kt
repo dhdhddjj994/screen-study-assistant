@@ -10,9 +10,21 @@ import kotlinx.coroutines.delay
 class CaptureRouter(private val context: Context) {
     suspend fun capture(afterTimestamp: Long?, fullDisplay: Boolean=false, requireText: Boolean=false,
         hideOverlay: () -> Unit = {}, restoreOverlay: () -> Unit = {},
-        rootSession: RootCapture.Session?=null, overlayWaitMs: Long=180): CaptureResult {
+        rootSession: RootCapture.Session?=null, overlayWaitMs: Long=180,
+        rootOnly: Boolean=false): CaptureResult {
         if(context.getSystemService(KeyguardManager::class.java).isKeyguardLocked)
             return CaptureResult.Blocked("请先解锁手机")
+        if(rootOnly) {
+            val config=(context.applicationContext as StudyApplication).graph.settings.settings.value
+            val method=RootMethod.from(config.rootMethod)
+            val root=CapturePipeline.Source("Root · ${method.label}",true) {RootCapture.capture(method=method,context=context,session=rootSession)}
+            return CapturePipeline(listOf(root),
+                readText={""},
+                recognize={ScreenTextRecognizer(context).read(it)},
+                needsProjection=false,
+                isAllowed={!context.getSystemService(KeyguardManager::class.java).isKeyguardLocked},
+            ).capture(requireText)
+        }
         val service=ScreenAccessibilityService.current
         val projection=ProjectionForegroundService.current
         val sources=mutableListOf<CapturePipeline.Source>()

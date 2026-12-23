@@ -29,11 +29,12 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
     private val volumeShortcut = booleanPreferencesKey("volume_key_shortcut")
     private val rootMethod = stringPreferencesKey("root_method")
     private val rootFirst = booleanPreferencesKey("root_first")
+    private val stealthMode = booleanPreferencesKey("stealth_mode")
 
     init {
         scope.launch {
             dataStore.data.catch { loadedState.value = true }.collect { p ->
-                mutable.value = AppSettings(p[base] ?: "https://api.deepseek.com", p[model] ?: "deepseek-flash", p[vision] ?: false, p[copy] ?: true, p[consent] ?: "", p[automatic] ?: false, p[volumeShortcut] ?: true, p[rootMethod] ?: "PNG", p[rootFirst] ?: true)
+                mutable.value = AppSettings(p[base] ?: "https://api.deepseek.com", p[model] ?: "deepseek-flash", p[vision] ?: false, p[copy] ?: true, p[consent] ?: "", p[automatic] ?: false, p[volumeShortcut] ?: true, p[rootMethod] ?: "PNG", p[rootFirst] ?: true, p[stealthMode] ?: false)
                 loadedState.value = true
             }
         }
@@ -47,6 +48,7 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
             p[volumeShortcut] = value.volumeKeyShortcut
             p[rootMethod] = value.rootMethod
             p[rootFirst] = value.rootFirst
+            p[stealthMode] = value.stealthMode
         }
         mutable.value = value
     }

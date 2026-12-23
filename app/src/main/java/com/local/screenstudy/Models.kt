@@ -10,9 +10,10 @@ data class AppSettings(
     val volumeKeyShortcut: Boolean = true,
     val rootMethod: String = "PNG",
     val rootFirst: Boolean = true,
+    val stealthMode: Boolean = false,
 )
 
-enum class Phase { IDLE, CAPTURING, PREPARING, REQUESTING, COMPLETED, NEEDS_PERMISSION, FAILED }
+enum class Phase { IDLE, CAPTURING, CAPTURED, PREPARING, REQUESTING, COMPLETED, NEEDS_PERMISSION, FAILED }
 
 data class SessionState(
     val running: Boolean = false,
