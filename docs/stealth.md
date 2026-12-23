@@ -48,6 +48,12 @@ stealth_daemon（C++，root）
 
 ## 构建
 
+**方式一（推荐，无需本地环境）**：直接使用仓库自带的 GitHub Actions
+（`.github/workflows/build.yml`）。推送代码后 CI 会自动编译无痕组件并打包 APK，
+在 Actions 页面下载 `ScreenStudy-debug-apk` 构件安装即可。
+
+**方式二（本地构建）**：
+
 1. 安装 Android NDK（r26+），设置 `ANDROID_NDK_HOME`。
 2. `stealth/build.ps1`（Windows）或 `stealth/build.sh`（Linux/macOS）：
    交叉编译 `stealth_daemon` 到 arm64-v8a 并复制进

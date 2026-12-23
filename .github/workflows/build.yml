@@ -1,0 +1,79 @@
+name: build-apk
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Ninja
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+
+      - name: Cache NDK
+        id: cache-ndk
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/ndk
+          key: ndk-r27c-1
+
+      - name: Download NDK r27c
+        if: steps.cache-ndk.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "${{ runner.temp }}/ndk"
+          curl -fsSL -o /tmp/ndk.zip https://dl.google.com/android/repository/android-ndk-r27c-linux.zip
+          unzip -q /tmp/ndk.zip -d "${{ runner.temp }}/ndk"
+
+      - name: Build stealth daemon (arm64-v8a)
+        run: |
+          NDK=$(find "${{ runner.temp }}/ndk" -maxdepth 1 -type d -name 'android-ndk-*' | head -n1)
+          echo "Using NDK: $NDK"
+          cmake -S stealth -B stealth/build -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-29 \
+            -DCMAKE_BUILD_TYPE=MinSizeRel
+          cmake --build stealth/build
+          mkdir -p app/src/main/assets/native
+          cp stealth/build/stealth_daemon app/src/main/assets/native/stealth_daemon
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build APK and run unit tests
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon :app:assembleDebug :app:testDebugUnitTest
+
+      - name: Pack optional Magisk module zip
+        run: |
+          cd module
+          zip -r ../module-screenstudy-stealth.zip . -x "README.txt"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ScreenStudy-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30
+
+      - name: Upload module zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenstudy-stealth-module
+          path: module-screenstudy-stealth.zip
+          retention-days: 30
