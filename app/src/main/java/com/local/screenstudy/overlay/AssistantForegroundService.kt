@@ -14,6 +14,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.local.screenstudy.AssistantStatus
 import com.local.screenstudy.StudyApplication
+import com.local.screenstudy.stealth.TriggerHook
 import com.local.screenstudy.capture.ProjectionForegroundService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -26,6 +27,24 @@ class AssistantForegroundService : Service() {
     private val graph get() = (application as StudyApplication).graph
     private var overlay: OverlayController?=null
     private var stopReason = "已停止"
+    private var lastHookActive = false
+    private val hookReceiver=object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if(intent.action != TriggerHook.ACTION_EVENT) return
+            when(intent.getStringExtra("event")) {
+                "capture" -> graph.stealthCapture()
+                "send" -> graph.stealthSend()
+                "copy" -> graph.copyAnswer()
+                "toggle" -> graph.stealthToggle()
+            }
+        }
+    }
+    private fun setHookActive(active: Boolean) {
+        if(lastHookActive == active) return
+        lastHookActive = active
+        val action=if(active) TriggerHook.ACTION_ACTIVE else TriggerHook.ACTION_INACTIVE
+        runCatching { sendBroadcast(Intent(action).setPackage("android")) }
+    }
     private fun fail(message: String) {
         stopReason = message
         stopSelf()
@@ -35,10 +54,12 @@ class AssistantForegroundService : Service() {
             if(intent.action == Intent.ACTION_SCREEN_OFF) {
                 graph.cancel("手机已锁定"); overlay?.setScreenVisible(false)
                 graph.stealthBridge?.send("HIDE")
+                setHookActive(false)
                 stopService(Intent(context,ProjectionForegroundService::class.java))
             } else if(intent.action == Intent.ACTION_USER_PRESENT) {
                 overlay?.setScreenVisible(true)
                 graph.stealthBridge?.send("SHOW")
+                if(graph.state.value.status == AssistantStatus.NATIVE) setHookActive(true)
             }
         }
     }
@@ -47,6 +68,9 @@ class AssistantForegroundService : Service() {
         super.onCreate()
         ServiceCompat.startForeground(this,101,ServiceNotifications.assistant(this),if(Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0)
         ContextCompat.registerReceiver(this,lockReceiver,IntentFilter().apply { addAction(Intent.ACTION_SCREEN_OFF);addAction(Intent.ACTION_USER_PRESENT) },ContextCompat.RECEIVER_NOT_EXPORTED)
+        val hookFilter=IntentFilter(TriggerHook.ACTION_EVENT)
+        if(Build.VERSION.SDK_INT >= 33) registerReceiver(hookReceiver,hookFilter,TriggerHook.EVENT_PERMISSION,null,Context.RECEIVER_EXPORTED)
+        else registerReceiver(hookReceiver,hookFilter,TriggerHook.EVENT_PERMISSION,null)
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if(intent?.action == "STOP") { stopSelf(); return START_NOT_STICKY }
@@ -78,6 +102,7 @@ class AssistantForegroundService : Service() {
             graph.state.collect { state ->
                 try {
                     overlay?.render(state)
+                    setHookActive(state.status == AssistantStatus.NATIVE)
                     getSystemService(NotificationManager::class.java).notify(101,
                         ServiceNotifications.assistant(this@AssistantForegroundService,state))
                 } catch(_: Exception) { fail("悬浮窗或通知服务异常，请检查权限") }
@@ -93,8 +118,10 @@ class AssistantForegroundService : Service() {
         graph.cancel(stopReason); graph.setStatus(AssistantStatus.STOPPED, stopReason)
         graph.overlay=null;overlay?.destroy();overlay=null
         graph.stopStealth()
+        setHookActive(false)
         stopService(Intent(this,ProjectionForegroundService::class.java))
         runCatching { unregisterReceiver(lockReceiver) }
+        runCatching { unregisterReceiver(hookReceiver) }
         stopForeground(STOP_FOREGROUND_REMOVE)
         getSystemService(NotificationManager::class.java).cancel(101)
         super.onDestroy()

@@ -81,7 +81,7 @@ class StudyGraph(private val context: Context) {
                 onFailure(message)
                 return@start
             }
-            setStatus(AssistantStatus.NATIVE, "无痕助手已连接，点击悬浮球开始")
+            setStatus(AssistantStatus.NATIVE, "无痕助手已连接，音量+ 截屏 · 音量- 发送")
             stealthObserver = scope.launch(Dispatchers.IO) { state.collect { bridge.pushState(it) } }
         }
     }
@@ -101,19 +101,11 @@ class StudyGraph(private val context: Context) {
         stealthBitmap = null
     }
 
-    private fun handleStealthLine(line: String) {
-        when {
-            line.startsWith("BTN ") -> when (line.substring(4)) {
-                "capture" -> stealthCapture()
-                "send" -> stealthSend()
-                "copy" -> copyAnswer()
-                "close" -> Unit
-                else -> Unit
-            }
-            line == "ORB_TAP" -> Unit
-            line == "PANEL_CLOSED" -> Unit
-            else -> Unit
-        }
+    private fun handleStealthLine(line: String) { /* reserved for service notices */ }
+
+    /** Volume-key long press: fold or restore the stealth layer. */
+    fun stealthToggle() {
+        stealthBridge?.send("TOGGLE")
     }
 
     /** Manual stealth step 1: capture the screen through the root-only channel. */
@@ -133,7 +125,7 @@ class StudyGraph(private val context: Context) {
                 is CaptureResult.Image -> {
                     if (gate.isCurrent(id)) {
                         stealthBitmap = result.bitmap
-                        state.update { it.copy(phase = Phase.CAPTURED, message = "已截取，点击发送给 AI") }
+                        state.update { it.copy(phase = Phase.CAPTURED, message = "已截取，音量- 发送给 AI") }
                     } else result.bitmap.recycle()
                 }
                 is CaptureResult.Blocked -> throw StudyException(result.reason)
@@ -145,7 +137,7 @@ class StudyGraph(private val context: Context) {
     /** Manual stealth step 2: send the held screenshot to the configured AI. */
     fun stealthSend() {
         val bitmap = stealthBitmap ?: run {
-            report("请先点击截屏")
+            report("请先按音量+ 截屏")
             return
         }
         if (state.value.busy) return

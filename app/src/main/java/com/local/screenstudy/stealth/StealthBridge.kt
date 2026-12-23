@@ -1,61 +1,60 @@
 package com.local.screenstudy.stealth
 
 import android.content.Context
+import android.net.LocalSocket
+import android.net.LocalSocketAddress
 import android.util.Base64
 import android.util.Log
 import com.local.screenstudy.Phase
 import com.local.screenstudy.SessionState
 import com.local.screenstudy.StudyException
-import com.local.screenstudy.displayBounds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.BufferedReader
+import java.io.BufferedWriter
 import java.io.InputStreamReader
-import java.io.PrintWriter
-import java.net.InetSocketAddress
-import java.net.Socket
+import java.io.OutputStreamWriter
 import java.security.SecureRandom
 import java.util.ArrayDeque
 import java.util.concurrent.TimeUnit
 
 /**
- * Owns the native stealth overlay daemon and the localhost channel to it.
- *
- * Lifecycle: start() extracts the packaged binary, launches it as root with a
- * random localhost port + auth token, then connects. The daemon renders the
- * overlay; this class only forwards state and receives button/tap events.
+ * Owns the root stealth service (StealthService, run through app_process) and
+ * the abstract local-socket channel to it. The service renders the answer
+ * layer; this class forwards session state and lifecycle commands.
  */
 class StealthBridge(private val context: Context) {
     companion object {
         private const val TAG = "StealthBridge"
+        private const val SOCKET_NAME = "screenstudy.stealth"
+
         private fun randomHex(chars: Int): String {
             val bytes = ByteArray((chars + 1) / 2)
             SecureRandom().nextBytes(bytes)
             return bytes.joinToString("") { "%02x".format(it) }.take(chars)
         }
+
+        private fun quote(value: String) = "'" + value.replace("'", "'\\''") + "'"
     }
 
-    /** Called on the main thread. Events: READY, ORB_TAP, BTN capture|send|copy|close, PANEL_CLOSED, DISCONNECTED. */
     var onEvent: ((String) -> Unit)? = null
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var socket: Socket? = null
+    private var socket: LocalSocket? = null
     private var reader: BufferedReader? = null
-    private var writer: PrintWriter? = null
-    private var daemonProcess: Process? = null
-    private var remotePath: String? = null
+    private var writer: BufferedWriter? = null
+    private var serviceProcess: Process? = null
     private var readJob: Job? = null
     @Volatile private var stopped = false
-    private val daemonLogLock = Any()
-    private val daemonLog = ArrayDeque<String>()
-
-    private val token = randomHex(16)
-    private val port = 20000 + SecureRandom().nextInt(20000)
+    private val logLock = Any()
+    private val logBuffer = ArrayDeque<String>()
+    private val instance = randomHex(16)
 
     val active: Boolean get() = socket?.isConnected == true && !stopped
 
@@ -67,31 +66,26 @@ class StealthBridge(private val context: Context) {
         stopped = false
         scope.launch {
             try {
-                val bytes = context.assets.open("native/stealth_daemon").use { it.readBytes() }
-                if (bytes.size < 64 * 1024) throw StudyException("无痕组件未打包，请先运行 stealth/build.ps1 再构建 APK")
-                val bounds = context.getSystemService(android.view.WindowManager::class.java).displayBounds()
-                val path = "/data/local/tmp/.ss_" + randomHex(8)
-                remotePath = path
-                writeFileAsRoot(path, bytes)
-                runRoot("chmod 700 $path")
-                val cmd = "exec $path --port $port --token $token --w ${bounds.width()} --h ${bounds.height()} " +
-                    "--density ${context.resources.displayMetrics.densityDpi}"
+                val apk = context.applicationInfo.sourceDir
+                val cmd = "CLASSPATH=${quote(apk)} /system/bin/app_process /system/bin " +
+                    "--nice-name=screenstudy-stealth " +
+                    "com.local.screenstudy.stealth.StealthService serve $instance"
                 val process = ProcessBuilder("su", "-c", cmd).redirectErrorStream(true).start()
-                daemonProcess = process
+                serviceProcess = process
                 launch { drainLog(process) }
 
-                val sock = connectWithRetry(attempts = 80, delayMs = 100)
-                val out = PrintWriter(sock.getOutputStream(), true)
-                writer = out
+                val sock = connectWithRetry(attempts = 100, delayMs = 100)
                 socket = sock
-                out.println("AUTH $token")
-                out.println("SIZE ${bounds.width()} ${bounds.height()} ${context.resources.displayMetrics.densityDpi}")
-                reader = BufferedReader(InputStreamReader(sock.getInputStream()))
+                writer = BufferedWriter(OutputStreamWriter(sock.outputStream))
+                writer?.write("AUTH $instance\n")
+                writer?.flush()
+                reader = BufferedReader(InputStreamReader(sock.inputStream))
                 sock.soTimeout = 5000
                 val firstLine = reader?.readLine()
                 if (firstLine != "READY") {
                     throw StudyException(
-                        "无痕组件未能确认启动" + if (firstLine.isNullOrBlank()) "" else "：$firstLine"
+                        "无痕组件未能确认启动" +
+                            if (firstLine.isNullOrBlank()) "" else "：$firstLine"
                     )
                 }
                 sock.soTimeout = 0
@@ -100,8 +94,8 @@ class StealthBridge(private val context: Context) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w(TAG, "stealth daemon failed", e)
-                val tail = daemonLogTail()
+                Log.w(TAG, "stealth service failed", e)
+                val tail = logTail()
                 val base = (e as? StudyException)?.userMessage ?: "无痕组件启动失败，请确认已授予 Root"
                 stop()
                 withContext(Dispatchers.Main.immediate) {
@@ -117,20 +111,27 @@ class StealthBridge(private val context: Context) {
         runCatching { send("QUIT") }
         readJob?.cancel()
         runCatching { socket?.close() }
-        runCatching { daemonProcess?.destroy() }
-        remotePath?.let { path ->
-            runCatching {
-                runRoot("kill \$(cat $path.pid 2>/dev/null) 2>/dev/null; rm -f $path $path.pid")
-            }
+        runCatching { serviceProcess?.destroy() }
+        runCatching {
+            ProcessBuilder(
+                "su", "-c",
+                "kill \$(cat /data/local/tmp/.ss_service.pid 2>/dev/null) 2>/dev/null; " +
+                    "rm -f /data/local/tmp/.ss_service.pid"
+            ).start().waitFor(2, TimeUnit.SECONDS)
         }
         socket = null
         reader = null
         writer = null
-        daemonProcess = null
+        serviceProcess = null
     }
 
     fun send(line: String) {
-        synchronized(this) { runCatching { writer?.println(line) } }
+        synchronized(this) {
+            runCatching {
+                writer?.write(line + "\n")
+                writer?.flush()
+            }
+        }
     }
 
     private fun sendB64(command: String, text: String) {
@@ -167,11 +168,13 @@ class StealthBridge(private val context: Context) {
         }
     }
 
-    private suspend fun readLoop(sock: Socket) {
+    private suspend fun readLoop(sock: LocalSocket) {
         try {
             while (!stopped) {
                 val line = reader?.readLine() ?: break
-                if (!stopped) withContext(Dispatchers.Main.immediate) { onEvent?.invoke(line) }
+                if (!stopped && line != "READY") {
+                    withContext(Dispatchers.Main.immediate) { onEvent?.invoke(line) }
+                }
             }
         } catch (_: Exception) {
             // connection dropped
@@ -182,65 +185,43 @@ class StealthBridge(private val context: Context) {
     private suspend fun drainLog(process: Process) {
         try {
             process.inputStream.bufferedReader().forEachLine { line ->
-                synchronized(daemonLogLock) {
-                    daemonLog.addLast(line)
-                    while (daemonLog.size > 80) daemonLog.removeFirst()
+                synchronized(logLock) {
+                    logBuffer.addLast(line)
+                    while (logBuffer.size > 60) logBuffer.removeFirst()
                 }
-                Log.i(TAG, "[daemon] $line")
+                Log.i(TAG, "[service] $line")
             }
         } catch (_: Exception) {
             // ignore
         }
     }
 
-    private fun daemonLogTail(): String =
-        synchronized(daemonLogLock) { daemonLog.joinToString("\n").takeLast(2000) }
+    private fun logTail(): String =
+        synchronized(logLock) { logBuffer.joinToString("\n").takeLast(2000) }
 
-    /** Best-effort read-only fetch of the daemon's recent logcat lines for diagnostics. */
-    private fun rootOutput(command: String): String? = try {
-        val process = ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
-        val bytes = process.inputStream.use { it.readBytes() }
-        if (process.waitFor(3, TimeUnit.SECONDS)) String(bytes, Charsets.UTF_8).trim() else null
-    } catch (_: Exception) {
-        null
-    }
-
-    private suspend fun connectWithRetry(attempts: Int, delayMs: Long): Socket {
+    private suspend fun connectWithRetry(attempts: Int, delayMs: Long): LocalSocket {
         var lastError: Exception? = null
         repeat(attempts) { i ->
-            if (i > 0) kotlinx.coroutines.delay(delayMs)
+            if (i > 0) delay(delayMs)
             try {
-                val sock = Socket()
-                sock.tcpNoDelay = true
-                sock.connect(InetSocketAddress("127.0.0.1", port), 800)
+                val sock = LocalSocket()
+                sock.connect(LocalSocketAddress(SOCKET_NAME, LocalSocketAddress.Namespace.ABSTRACT))
                 return sock
             } catch (e: Exception) {
                 lastError = e
-                if (daemonProcess?.isAlive == false) {
-                    val tail = daemonLogTail()
-                    val logcat = rootOutput("logcat -d -s StealthDaemon:V SurfaceComposerClient:V 2>/dev/null")?.takeLast(2000)
-                    val details = buildString {
-                        if (tail.isNotBlank()) append("\n组件输出：").append(tail.takeLast(1200))
-                        if (!logcat.isNullOrBlank()) append("\n日志：").append(logcat)
-                    }
-                    throw StudyException("无痕守护进程已退出，请检查 Root 授权$details")
+                if (serviceProcess?.isAlive == false) {
+                    val tail = logTail()
+                    throw StudyException(
+                        "无痕守护进程已退出，请检查 Root 授权" +
+                            if (tail.isBlank()) "" else "\n组件输出：${tail.takeLast(1200)}"
+                    )
                 }
             }
         }
-        lastError?.let { Log.w(TAG, "connect failed", it) }
-        val tail = daemonLogTail()
-        throw StudyException("无法连接无痕守护进程" + if (tail.isBlank()) "" else "\n组件输出：${tail.takeLast(1200)}")
-    }
-
-    private fun writeFileAsRoot(path: String, bytes: ByteArray) {
-        val process = ProcessBuilder("su", "-c", "umask 077 && cat > $path").start()
-        process.outputStream.use { it.write(bytes); it.flush() }
-        if (process.waitFor() != 0) throw StudyException("无法写入无痕组件文件，请检查 Root 授权")
-    }
-
-    private fun runRoot(command: String) {
-        val process = ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
-        process.inputStream.use { it.readBytes() }
-        if (process.waitFor() != 0) throw StudyException("Root 命令执行失败")
+        lastError?.let { Log.w(TAG, "socket connect failed", it) }
+        val tail = logTail()
+        throw StudyException(
+            "无法连接无痕组件" + if (tail.isBlank()) "" else "\n组件输出：${tail.takeLast(1200)}"
+        )
     }
 }

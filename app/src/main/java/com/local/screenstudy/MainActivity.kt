@@ -1,7 +1,10 @@
 package com.local.screenstudy
 
 import android.Manifest
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -36,11 +39,15 @@ import com.local.screenstudy.capture.ProjectionConsentActivity
 import com.local.screenstudy.capture.ScreenAccessibilityService
 import com.local.screenstudy.capture.RootCapture
 import com.local.screenstudy.overlay.AssistantForegroundService
+import com.local.screenstudy.stealth.StealthService
+import com.local.screenstudy.stealth.TriggerHook
 import com.local.screenstudy.ui.StudyTheme
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 class MainActivity : ComponentActivity() {
     private val graph get()=(application as StudyApplication).graph
@@ -94,6 +101,23 @@ class MainActivity : ComponentActivity() {
     private fun permission(action: String, withPackage: Boolean=false) {
         try { startActivity(Intent(action).apply { if(withPackage) data=Uri.parse("package:$packageName") }) }
         catch(_: Exception) { graph.report("无法直接打开，请在系统设置中搜索对应权限") }
+    }
+
+    private suspend fun hookPing(): Boolean {
+        val deferred = CompletableDeferred<Boolean>()
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if(intent.action == TriggerHook.ACTION_PONG) deferred.complete(true)
+            }
+        }
+        val filter = IntentFilter(TriggerHook.ACTION_PONG)
+        if(Build.VERSION.SDK_INT >= 33) registerReceiver(receiver,filter,TriggerHook.EVENT_PERMISSION,null,Context.RECEIVER_EXPORTED)
+        else registerReceiver(receiver,filter,TriggerHook.EVENT_PERMISSION,null)
+        return try {
+            sendBroadcast(Intent(TriggerHook.ACTION_PING).setPackage("android"))
+            withTimeoutOrNull(2500) { deferred.await() } ?: false
+        } catch(_: Exception) { false }
+        finally { runCatching { unregisterReceiver(receiver) } }
     }
 
     @Composable private fun App() {
@@ -160,7 +184,7 @@ class MainActivity : ComponentActivity() {
         Heading("手动问答","屏幕学习助手")
         Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface,RoundedCornerShape(20.dp)).padding(20.dp),verticalArrangement=Arrangement.spacedBy(14.dp)) {
             Text(session.assistantTitle(config.stealthMode),style=MaterialTheme.typography.headlineSmall)
-            Text(if(config.stealthMode) "启动后，点击悬浮球，先截屏再点发送。"
+            Text(if(config.stealthMode) "启动后：音量+ 截屏 · 音量- 发送 · 长按音量+ 收起 · 长按音量- 复制。"
                 else "点悬浮球扫描一次，长按打开工具。",color=MaterialTheme.colorScheme.onSurfaceVariant)
             if(!session.running && session.phase!=Phase.COMPLETED && session.message!="准备就绪") Text(session.message,color=MaterialTheme.colorScheme.primary)
             Button(onClick={
@@ -209,7 +233,28 @@ class MainActivity : ComponentActivity() {
                 }
             })
         }
-        Text("切换模式会停止当前助手。无痕模式需要 Root，不能保证其他应用察觉不到悬浮窗。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("切换模式会停止当前助手。无痕模式需要 Root 与 LSPosed（勾选系统框架），答案图层不会出现在普通截图与录屏中。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        if(config.stealthMode) {
+            var checking by remember { mutableStateOf(false) }
+            var checkResult by remember { mutableStateOf("") }
+            OutlinedButton(
+                onClick={
+                    if(!checking) {
+                        checking=true;checkResult=""
+                        lifecycleScope.launch {
+                            val lines=mutableListOf<String>()
+                            lines += withContext(Dispatchers.IO) { StealthService.check(this@MainActivity) }
+                            lines += if(hookPing()) "LSPosed 模块：已加载" else "LSPosed 模块：未检测到（在 LSPosed 中启用本应用并勾选系统框架）"
+                            checkResult=lines.joinToString("\n")
+                            checking=false
+                        }
+                    }
+                },
+                enabled=!checking,
+                modifier=Modifier.fillMaxWidth()
+            ) { Text(if(checking) "正在自检…" else "无痕环境自检") }
+            if(checkResult.isNotBlank()) Text(checkResult,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         if(session.status==AssistantStatus.OVERLAY) OutlinedButton(onClick={openOverlayTools()},modifier=Modifier.fillMaxWidth()) {Text("悬浮球工具")}
         InfoRow("当前模型",config.model)
         InfoRow("图片理解",if(config.visionVerified) "已通过能力测试" else "未验证，使用本地 OCR")
@@ -299,7 +344,7 @@ class MainActivity : ComponentActivity() {
         Text("仅在主动扫描时截屏或读取可见文字。侧载安装时，系统可能要求先允许受限制的设置。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         OutlinedButton(onClick={permission(Settings.ACTION_ACCESSIBILITY_SETTINGS)},modifier=Modifier.fillMaxWidth()) {Text("打开增强识别设置")}
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) {
-            Text("普通模式长按音量加扫描 / 取消",modifier=Modifier.weight(1f))
+            Text("普通模式长按音量加扫描 / 取消（无痕模式按键由 LSPosed 处理）",modifier=Modifier.weight(1f))
             Switch(config.volumeKeyShortcut,enabled=!config.stealthMode,onCheckedChange={value->lifecycleScope.launch {
                 graph.settings.update { it.copy(volumeKeyShortcut=value) }
             }})
