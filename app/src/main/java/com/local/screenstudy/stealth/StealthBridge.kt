@@ -218,7 +218,7 @@ class StealthBridge(private val context: Context) {
                 lastError = e
                 if (daemonProcess?.isAlive == false) {
                     val tail = daemonLogTail()
-                    val logcat = rootOutput("logcat -d -s StealthDaemon:V 2>/dev/null")?.takeLast(2000)
+                    val logcat = rootOutput("logcat -d -s StealthDaemon:V SurfaceComposerClient:V 2>/dev/null")?.takeLast(2000)
                     val details = buildString {
                         if (tail.isNotBlank()) append("\n组件输出：").append(tail.takeLast(1200))
                         if (!logcat.isNullOrBlank()) append("\n日志：").append(logcat)

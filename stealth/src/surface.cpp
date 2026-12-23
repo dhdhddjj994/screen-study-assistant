@@ -51,6 +51,7 @@ struct Symbols {
 
     void (*String8C2)(void*, const char*) = nullptr;
     void (*String8D2)(void*) = nullptr;
+    void (*RefBaseInc)(void*, const void*) = nullptr;
     void (*RefBaseDec)(void*, const void*) = nullptr;
 
     void (*SccC2)(void*) = nullptr;
@@ -96,6 +97,10 @@ struct Symbols {
 
         RESOLVE(String8C2, libutils, "_ZN7android7String8C2EPKc");
         RESOLVE(String8D2, libutils, "_ZN7android7String8D2Ev");
+        RefBaseInc = (void (*)(void*, const void*))dlsym(libutils, "_ZNK7android7RefBase9incStrongEPKv");
+        if (!RefBaseInc)
+            RefBaseInc = (void (*)(void*, const void*))dlsym(libutils, "_ZN7android7RefBase9incStrongEPKv");
+        if (!RefBaseInc) ST_ERR("surface: missing RefBase::incStrong");
         RefBaseDec = (void (*)(void*, const void*))dlsym(libutils, "_ZN7android7RefBase9decStrongEPKv");
         if (!RefBaseDec)
             RefBaseDec = (void (*)(void*, const void*))dlsym(libutils, "_ZNK7android7RefBase9decStrongEPKv");
@@ -171,7 +176,8 @@ struct Symbols {
             ScGetSurface = (SP<void> (*)(void*))dlsym(libgui, "_ZN7android14SurfaceControl10getSurfaceEv");
         if (!ScGetSurface) ST_ERR("surface: missing SurfaceControl::getSurface");
 
-        const bool ok = create && SccC2 && SccInitCheck && String8C2 && LayerMetaC2 &&
+        const bool ok = create && SccC2 && SccInitCheck && String8C2 && RefBaseInc &&
+                        LayerMetaC2 &&
                         TrxC2 && TrxApply && ScGetSurface;
         if (!ok) {
             ST_ERR("surface: required symbols unavailable for SDK %d", sdk);
@@ -232,8 +238,13 @@ ANativeWindow* surface_create(int sdk, const char* layerName, uint32_t width, ui
         return nullptr;
     }
     h->sym.SccC2(h->client);
-    if (h->sym.SccInitCheck(h->client) != 0) {
-        ST_ERR("surface: SurfaceComposerClient init failed");
+    // The binder connection is established in onFirstRef(), which only runs
+    // when the strong reference count moves from zero to one. The constructor
+    // alone leaves mStatus == NO_INIT, so raise the refcount like sp<T> does.
+    h->sym.RefBaseInc(h->client, nullptr);
+    const int32_t initStatus = h->sym.SccInitCheck(h->client);
+    if (initStatus != 0) {
+        ST_ERR("surface: SurfaceComposerClient init failed (status %d)", initStatus);
         if (h->sym.SccD2) h->sym.SccD2(h->client);
         h->sym.close();
         delete h;
