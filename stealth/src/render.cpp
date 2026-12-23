@@ -208,7 +208,7 @@ bool Renderer::init(void* nativeWindow, int width, int height) {
         return false;
     }
     const EGLint cfgAttrs[] = {
-        EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT_KHR,
+        EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
         EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
         EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8,
         EGL_NONE};
@@ -472,7 +472,6 @@ void Renderer::flush(int mode) {
 }
 
 void Renderer::pushQuad(float x0, float y0, float x1, float y1, const Color& c) {
-    Impl& g = *impl_;
     pushVertex(x0, y0, c);
     pushVertex(x1, y0, c);
     pushVertex(x1, y1, c);

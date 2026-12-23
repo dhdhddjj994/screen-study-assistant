@@ -184,7 +184,7 @@ int main(int argc, char** argv) {
             appHidden = true;
             panelOpen = false;
         } else if (line == "QUIT") {
-            std::lock_guard<std::mutex> lock(shared.lock);
+            // onLine runs under shared.lock; do not lock again.
             shared.quit = true;
         }
     };

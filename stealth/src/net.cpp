@@ -104,7 +104,7 @@ void LineServer::send(const std::string& line) {
     int fd = impl_->clientFd;
     if (fd < 0) return;
     std::string data = line + "\n";
-    send(fd, data.data(), data.size(), MSG_NOSIGNAL);
+    ::send(fd, data.data(), data.size(), MSG_NOSIGNAL);
 }
 
 void LineServer::stop() {

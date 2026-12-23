@@ -8,6 +8,7 @@
 #include <cinttypes>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 #define ST_LOG(fmt, ...) __android_log_print(ANDROID_LOG_INFO, "StealthDaemon", fmt, ##__VA_ARGS__)

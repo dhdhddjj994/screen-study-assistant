@@ -9,13 +9,13 @@ namespace stealth {
 // keep reaching the app underneath; we only listen in.
 class TouchReader {
 public:
+    struct Impl;
     // screenW/H map raw device coordinates to display pixels.
     bool start(const std::function<void(bool down, float x, float y)>& cb,
                uint32_t screenW, uint32_t screenH);
     void stop();
 
 private:
-    struct Impl;
     Impl* impl_ = nullptr;
 };
 
