@@ -24,14 +24,17 @@ object ApiProtocol {
 
     fun questionPayload(settings: AppSettings, material: String, image: String?): JSONObject {
         val text = if (material.isBlank()) QUESTION else "$QUESTION\n\n$material"
-        return payload(settings, text, image)
+        return payload(settings, null, text, image)
     }
 
-    fun payload(settings: AppSettings, text: String, imageDataUrl: String?): JSONObject {
+    fun payload(settings: AppSettings, prompt: String?, text: String, imageDataUrl: String?): JSONObject {
         val content: Any = if (imageDataUrl == null) text else JSONArray().put(JSONObject().put("type", "text").put("text", text))
             .put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", imageDataUrl)))
+        val messages = JSONArray()
+        if (prompt != null) messages.put(JSONObject().put("role", "system").put("content", prompt))
+        messages.put(JSONObject().put("role", "user").put("content", content))
         return JSONObject().put("model", settings.model).put("stream", false).put("max_tokens", 4096)
-            .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", content)))
+            .put("messages", messages)
             .apply { if (base(settings.baseUrl).host == "api.deepseek.com") put("thinking", JSONObject().put("type", "disabled")) }
     }
     fun answer(json: String): String {

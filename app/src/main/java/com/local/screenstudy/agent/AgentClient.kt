@@ -30,13 +30,16 @@ class AgentClient(private val client: OkHttpClient = OkHttpClient.Builder()
             (0 until data.length()).mapNotNull { data.optJSONObject(it)?.optString("id")?.takeIf(String::isNotBlank) }
         } catch (_: Exception) { throw StudyException("模型列表格式不兼容，可手动填写模型 ID") }
     }
-    suspend fun answer(settings: AppSettings, key: String, material: String, image: String? = null): String =
+    // Manual questions never use the connection test's system message.
+    suspend fun askQuestion(settings: AppSettings, key: String, material: String, image: String? = null): String =
         ApiProtocol.answer(requestCompletion(settings, key, ApiProtocol.questionPayload(settings, material, image)))
 
-    // The connection check uses synthetic inputs, never a screenshot or a previous question.
-    suspend fun probe(settings: AppSettings, key: String, text: String, image: String? = null): String =
-        ApiProtocol.answer(requestCompletion(settings, key, ApiProtocol.payload(settings, text, image)))
-
+    suspend fun answer(settings: AppSettings, key: String, prompt: String, text: String, image: String? = null): String {
+        return completion(settings,key,ApiProtocol.payload(settings,prompt,text,image))
+    }
+    private suspend fun completion(settings: AppSettings,key: String,payload: JSONObject): String {
+        return ApiProtocol.answer(requestCompletion(settings,key,payload))
+    }
     private suspend fun requestCompletion(settings: AppSettings,key: String,payload: JSONObject): String {
         val body = payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
         return execute(Request.Builder().url(ApiProtocol.endpoint(settings.baseUrl, "chat/completions"))

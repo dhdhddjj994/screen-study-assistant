@@ -244,24 +244,21 @@ class MainActivity : ComponentActivity() {
                     val value=old.copy(baseUrl=normalized,model=model.trim(),visionVerified=if(same&&secret.isBlank()) old.visionVerified else false,
                         consentOrigin=if(ApiProtocol.origin(old.baseUrl)==ApiProtocol.origin(normalized)) old.consentOrigin else "")
                     graph.cancel("连接配置已更新")
-                    graph.settings.update { it.copy(baseUrl=value.baseUrl,model=value.model,visionVerified=value.visionVerified,consentOrigin=value.consentOrigin) }
-                    secret=""
+                    graph.settings.save(value);secret=""
                     message="已加密保存"
                     if(test) {
                         val key=withContext(Dispatchers.IO) {graph.credentials.read(normalized)}
                         models=try {graph.agent.models(value,key)}
                             catch(e: kotlinx.coroutines.CancellationException) {throw e}
                             catch(_: Exception) {emptyList()}
-                        val answer=graph.agent.probe(value,key,"1 + 1 = ? Only return the number.")
+                        val answer=graph.agent.answer(value,key,"Only return the final answer.","1 + 1 = ?")
                         if(answer.trim()!="2") throw StudyException("接口可访问，但测试题未按要求回答；请检查模型")
                         val bytes=assets.open("vision-probe.png").use{it.readBytes()}
                         val data="data:image/png;base64,"+Base64.encodeToString(bytes,Base64.NO_WRAP)
-                        val vision=try { graph.agent.probe(value,key,"Answer the question in the image. Only return the number.",data).trim()=="42" }
+                        val vision=try { graph.agent.answer(value,key,"Only return the final answer.","Answer the question in the image.",data).trim()=="42" }
                             catch(e: kotlinx.coroutines.CancellationException) {throw e}
                             catch(_: Exception) {false}
-                        graph.settings.update {
-                            if(it.baseUrl==value.baseUrl && it.model==value.model) it.copy(visionVerified=vision) else it
-                        }
+                        graph.settings.save(value.copy(visionVerified=vision))
                         message=if(vision) "连接成功 · 文字与图片均通过" else "文字连接成功 · 图片未通过，使用本地 OCR"
                     }
                 } catch(e: kotlinx.coroutines.CancellationException) {throw e}
@@ -277,7 +274,7 @@ class MainActivity : ComponentActivity() {
         Button(onClick={save(true)},enabled=!testing,modifier=Modifier.fillMaxWidth()) {Text(if(testing) "正在测试…" else "保存并测试连接")}
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick={save(false)},enabled=!testing) {Text("仅保存")}
-            TextButton(onClick={scope.launch {graph.cancel();withContext(Dispatchers.IO){graph.credentials.delete(config.baseUrl)};graph.settings.update { it.copy(visionVerified=false) };secret="";message="已删除当前服务的 Key"}},enabled=!testing) {Text("删除 Key")}
+            TextButton(onClick={scope.launch {graph.cancel();withContext(Dispatchers.IO){graph.credentials.delete(config.baseUrl)};graph.settings.save(config.copy(visionVerified=false));secret="";message="已删除当前服务的 Key"}},enabled=!testing) {Text("删除 Key")}
         }
         if(testing) LinearProgressIndicator(Modifier.fillMaxWidth())
         if(message.isNotEmpty()) Text(message,color=MaterialTheme.colorScheme.primary)

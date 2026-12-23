@@ -256,7 +256,7 @@ class StudyGraph(private val context: Context) {
     ) {
         state.update { it.copy(phase=Phase.REQUESTING,message="正在生成答案",channel=channel) }
         val key=withContext(Dispatchers.IO) { credentials.read(config.baseUrl) }
-        val answer=agent.answer(config,key,text,image)
+        val answer=agent.askQuestion(config,key,text,image)
         if(!canPublish(id)) return
         val copyMessage=if(config.autoCopy) copyToClipboard(answer) else "可点按复制"
         state.update { it.copy(phase=Phase.COMPLETED,message="回答完成",answer=answer,copyMessage=copyMessage,channel=channel) }

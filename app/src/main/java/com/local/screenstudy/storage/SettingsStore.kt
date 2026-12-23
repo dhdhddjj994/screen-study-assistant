@@ -1,12 +1,16 @@
 package com.local.screenstudy.storage
 
 import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.local.screenstudy.AppSettings
+import com.local.screenstudy.StudyException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -15,8 +19,8 @@ import kotlinx.coroutines.launch
 
 private val Context.settingsDataStore by preferencesDataStore("settings")
 
-class SettingsStore(context: Context, scope: CoroutineScope) {
-    private val dataStore = context.settingsDataStore
+class SettingsStore internal constructor(private val dataStore: DataStore<Preferences>, scope: CoroutineScope) {
+    constructor(context: Context, scope: CoroutineScope) : this(context.settingsDataStore, scope)
     private val mutable = MutableStateFlow(AppSettings())
     val settings = mutable.asStateFlow()
     private val loadedState = MutableStateFlow(false)
@@ -52,18 +56,32 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
         stealthMode = p[stealthMode] ?: false,
     )
 
-    suspend fun save(value: AppSettings) = update { value }
-
-    // Always patch the latest persisted values, including when a connection test finishes late.
-    suspend fun update(transform: (AppSettings) -> AppSettings) {
-        dataStore.edit { p ->
-            val value = transform(decode(p))
-            p[base] = value.baseUrl; p[model] = value.model; p[vision] = value.visionVerified
-            p[copy] = value.autoCopy; p[consent] = value.consentOrigin
-            p[volumeShortcut] = value.volumeKeyShortcut
-            p[rootMethod] = value.rootMethod
-            p[rootFirst] = value.rootFirst
-            p[stealthMode] = value.stealthMode
+    suspend fun save(value: AppSettings) {
+        // As in 0.6.2, a complete save does not need to decode the old preferences.
+        try {
+            dataStore.edit { p -> write(p, value) }
+            mutable.value = value
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            throw StudyException("本机保存连接设置失败，请检查手机可用存储空间后重试")
         }
+    }
+
+    // Independent switches still patch only their own setting.
+    suspend fun update(transform: (AppSettings) -> AppSettings) {
+        dataStore.edit { p -> write(p, transform(decode(p))) }
+    }
+
+    private fun write(p: MutablePreferences, value: AppSettings) {
+        p[base] = value.baseUrl
+        p[model] = value.model
+        p[vision] = value.visionVerified
+        p[copy] = value.autoCopy
+        p[consent] = value.consentOrigin
+        p[volumeShortcut] = value.volumeKeyShortcut
+        p[rootMethod] = value.rootMethod
+        p[rootFirst] = value.rootFirst
+        p[stealthMode] = value.stealthMode
     }
 }

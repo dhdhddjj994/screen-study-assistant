@@ -1,6 +1,6 @@
 # ScreenStudy · 屏幕学习助手
 
-Android 10 及以上的手动问答工具，当前版本 0.6.3。可使用 DeepSeek 或兼容 Chat Completions 的 HTTPS 服务。仓库不含可用的 API Key。
+Android 10 及以上的手动问答工具，当前版本 0.6.4。可使用 DeepSeek 或兼容 Chat Completions 的 HTTPS 服务。仓库不含可用的 API Key。
 
 ## 使用
 

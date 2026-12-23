@@ -13,6 +13,14 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+internal fun cleanKeyInput(raw: String): String {
+    val value = raw.trim()
+    if (value.isEmpty()) throw StudyException("请填写 API Key")
+    if (value.length > 4096 || '\n' in value || '\r' in value)
+        throw StudyException("API Key 过长或包含多行，请只粘贴密钥本身")
+    return value
+}
+
 class CredentialStore(context: Context) {
     private val prefs = context.getSharedPreferences("credentials", Context.MODE_PRIVATE)
     private val alias = "screenstudy.api.aes.v1"
@@ -28,12 +36,18 @@ class CredentialStore(context: Context) {
     }
     @Synchronized fun hasKey(url: String): Boolean = prefs.contains(slot(url))
     @Synchronized fun save(url: String, secret: String) {
-        require(secret.isNotBlank() && secret.length <= 4096 && !secret.contains('\n') && !secret.contains('\r'))
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, key())
-        cipher.updateAAD(origin(url).toByteArray())
-        val encrypted = cipher.doFinal(secret.trim().toByteArray())
-        val value = Base64.encodeToString(cipher.iv + encrypted, Base64.NO_WRAP)
+        val input = cleanKeyInput(secret)
+        val value = try {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, key())
+            cipher.updateAAD(origin(url).toByteArray())
+            val encrypted = cipher.doFinal(input.toByteArray())
+            Base64.encodeToString(cipher.iv + encrypted, Base64.NO_WRAP)
+        } catch (e: StudyException) {
+            throw e
+        } catch (_: Exception) {
+            throw StudyException("手机未能加密保存 API Key，请解锁后重试")
+        }
         if (!prefs.edit().putString(slot(url), value).commit()) throw StudyException("密钥保存失败，请重试")
     }
     @Synchronized fun read(url: String): String {
