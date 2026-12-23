@@ -20,6 +20,8 @@ import java.io.PrintWriter
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.security.SecureRandom
+import java.util.ArrayDeque
+import java.util.concurrent.TimeUnit
 
 /**
  * Owns the native stealth overlay daemon and the localhost channel to it.
@@ -49,6 +51,8 @@ class StealthBridge(private val context: Context) {
     private var remotePath: String? = null
     private var readJob: Job? = null
     @Volatile private var stopped = false
+    private val daemonLogLock = Any()
+    private val daemonLog = ArrayDeque<String>()
 
     private val token = randomHex(16)
     private val port = 20000 + SecureRandom().nextInt(20000)
@@ -84,7 +88,12 @@ class StealthBridge(private val context: Context) {
                 out.println("SIZE ${bounds.width()} ${bounds.height()} ${context.resources.displayMetrics.densityDpi}")
                 reader = BufferedReader(InputStreamReader(sock.getInputStream()))
                 sock.soTimeout = 5000
-                if (reader?.readLine() != "READY") throw StudyException("无痕组件未能确认启动")
+                val firstLine = reader?.readLine()
+                if (firstLine != "READY") {
+                    throw StudyException(
+                        "无痕组件未能确认启动" + if (firstLine.isNullOrBlank()) "" else "：$firstLine"
+                    )
+                }
                 sock.soTimeout = 0
                 withContext(Dispatchers.Main.immediate) { if (!stopped) onResult(true, "") }
                 readJob = launch { readLoop(sock) }
@@ -92,9 +101,11 @@ class StealthBridge(private val context: Context) {
                 throw e
             } catch (e: Exception) {
                 Log.w(TAG, "stealth daemon failed", e)
+                val tail = daemonLogTail()
+                val base = (e as? StudyException)?.userMessage ?: "无痕组件启动失败，请确认已授予 Root"
                 stop()
                 withContext(Dispatchers.Main.immediate) {
-                    onResult(false, (e as? StudyException)?.userMessage ?: "无痕组件启动失败，请确认已授予 Root")
+                    onResult(false, if (tail.isBlank()) base else "$base\n组件输出：$tail")
                 }
             }
         }
@@ -171,11 +182,27 @@ class StealthBridge(private val context: Context) {
     private suspend fun drainLog(process: Process) {
         try {
             process.inputStream.bufferedReader().forEachLine { line ->
+                synchronized(daemonLogLock) {
+                    daemonLog.addLast(line)
+                    while (daemonLog.size > 80) daemonLog.removeFirst()
+                }
                 Log.i(TAG, "[daemon] $line")
             }
         } catch (_: Exception) {
             // ignore
         }
+    }
+
+    private fun daemonLogTail(): String =
+        synchronized(daemonLogLock) { daemonLog.joinToString("\n").takeLast(2000) }
+
+    /** Best-effort read-only fetch of the daemon's recent logcat lines for diagnostics. */
+    private fun rootOutput(command: String): String? = try {
+        val process = ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
+        val bytes = process.inputStream.use { it.readBytes() }
+        if (process.waitFor(3, TimeUnit.SECONDS)) String(bytes, Charsets.UTF_8).trim() else null
+    } catch (_: Exception) {
+        null
     }
 
     private suspend fun connectWithRetry(attempts: Int, delayMs: Long): Socket {
@@ -189,11 +216,20 @@ class StealthBridge(private val context: Context) {
                 return sock
             } catch (e: Exception) {
                 lastError = e
-                if (daemonProcess?.isAlive == false) throw StudyException("无痕守护进程已退出，请检查 Root 授权")
+                if (daemonProcess?.isAlive == false) {
+                    val tail = daemonLogTail()
+                    val logcat = rootOutput("logcat -d -s StealthDaemon:V 2>/dev/null")?.takeLast(2000)
+                    val details = buildString {
+                        if (tail.isNotBlank()) append("\n组件输出：").append(tail.takeLast(1200))
+                        if (!logcat.isNullOrBlank()) append("\n日志：").append(logcat)
+                    }
+                    throw StudyException("无痕守护进程已退出，请检查 Root 授权$details")
+                }
             }
         }
         lastError?.let { Log.w(TAG, "connect failed", it) }
-        throw StudyException("无法连接无痕守护进程")
+        val tail = daemonLogTail()
+        throw StudyException("无法连接无痕守护进程" + if (tail.isBlank()) "" else "\n组件输出：${tail.takeLast(1200)}")
     }
 
     private fun writeFileAsRoot(path: String, bytes: ByteArray) {

@@ -110,9 +110,24 @@ struct Symbols {
         } else if (sdk == 31 || sdk == 32 || sdk == 33) {
             createSymbol = "_ZN7android21SurfaceComposerClient13createSurfaceERKNS_7String8EjjijRKNS_2spINS_7IBinderEEENS_13LayerMetadataEPj";
         } else {
-            createSymbol = "_ZN7android21SurfaceComposerClient13createSurfaceERKNS_7String8EjjiiRKNS_2spINS_7IBinderEEENS_3gui13LayerMetadataEPj";
+            // Android 14-16 pass LayerMetadata by value; Android 17 (API 37)
+            // changed it to a const reference, which alters the mangled name.
+            // Prefer the SDK-matched symbol and fall back to the other one for
+            // vendor builds that keep the older ABI.
+            const char* kByValue =
+                "_ZN7android21SurfaceComposerClient13createSurfaceERKNS_7String8EjjiiRKNS_2spINS_7IBinderEEENS_3gui13LayerMetadataEPj";
+            const char* kByRef =
+                "_ZN7android21SurfaceComposerClient13createSurfaceERKNS_7String8EjjiiRKNS_2spINS_7IBinderEEERKNS_3gui13LayerMetadataEPj";
+            const char* primary = (sdk >= 37) ? kByRef : kByValue;
+            const char* fallback = (sdk >= 37) ? kByValue : kByRef;
+            create = (SccCreateSurface)dlsym(libgui, primary);
+            if (!create) {
+                create = (SccCreateSurface)dlsym(libgui, fallback);
+                if (create) ST_LOG("surface: used fallback createSurface ABI for SDK %d", sdk);
+            }
+            if (!create) ST_ERR("surface: missing createSurface for SDK %d", sdk);
         }
-        create = (SccCreateSurface)dlsym(libgui, createSymbol);
+        if (!create && createSymbol) create = (SccCreateSurface)dlsym(libgui, createSymbol);
         if (!create) {
             ST_ERR("surface: missing createSurface for SDK %d", sdk);
             return false;
