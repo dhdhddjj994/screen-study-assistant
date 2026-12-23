@@ -60,6 +60,13 @@ stealth_daemon（C++，root）
 
 低于 12 的版本浮层功能正常，但会被截进系统截图。
 
+## 常见问题
+
+若启动时报 `SurfaceComposerClient init failed`，多为 ROM 的 SELinux 禁止了
+root（su）域连接 SurfaceFlinger。刷入 `module/` 目录打包的模块可加载
+`sepolicy.rule` 放行该连接；如仍失败，请查看 logcat 中 `avc: denied` 与
+`SurfaceComposerClient` 的报错行并据此补充规则。
+
 ## 路线图
 
 - v0.1（当前）：无痕浮层 + 手动截屏/发送/复制 + App 集成。

@@ -1,0 +1,6 @@
+# ScreenStudy stealth daemon: allow the root (su) domain to talk to
+# SurfaceFlinger so the trusted-overlay layer can be created. If the daemon
+# still fails to connect, check `logcat` for additional avc denials.
+allow su surfaceflinger binder call
+allow su surfaceflinger binder transfer
+allow su surfaceflinger_service service_manager find
