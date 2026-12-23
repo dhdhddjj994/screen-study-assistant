@@ -35,10 +35,10 @@ class VolumeKeyShortcut(private val service: AccessibilityService, private val g
     private var lastControl: Control? = null
     private var shortcutRunning = false
     private var statusToast: Toast? = null
-    private data class Control(val running: Boolean, val automatic: Boolean, val busy: Boolean, val paused: Boolean)
-    private fun control() = graph.state.value.let {Control(it.running,it.automaticMode,it.busy,it.paused)}
+    private data class Control(val running: Boolean, val busy: Boolean, val paused: Boolean)
+    private fun control() = graph.state.value.let {Control(it.running,it.busy,it.paused)}
     private fun enabled() = graph.settings.loaded.value && graph.settings.settings.value.volumeKeyShortcut &&
-        graph.state.value.running && power.isInteractive && !keyguard.isKeyguardLocked
+        graph.overlay != null && graph.state.value.running && power.isInteractive && !keyguard.isKeyguardLocked
     private fun sameControl() = enabled() && pressControl == control()
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {

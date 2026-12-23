@@ -18,7 +18,6 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 class ApiException(val statusCode: Int) : StudyException(ApiProtocol.httpError(statusCode))
-data class DecisionReply(val content: String, val promptTokens: Long?, val completionTokens: Long?)
 
 class AgentClient(private val client: OkHttpClient = OkHttpClient.Builder()
     .connectTimeout(10, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).callTimeout(85, TimeUnit.SECONDS)
@@ -31,26 +30,13 @@ class AgentClient(private val client: OkHttpClient = OkHttpClient.Builder()
             (0 until data.length()).mapNotNull { data.optJSONObject(it)?.optString("id")?.takeIf(String::isNotBlank) }
         } catch (_: Exception) { throw StudyException("模型列表格式不兼容，可手动填写模型 ID") }
     }
-    suspend fun answer(settings: AppSettings, key: String, prompt: String, text: String, image: String? = null): String {
-        return completion(settings,key,ApiProtocol.payload(settings,prompt,text,image))
-    }
-    suspend fun decide(settings: AppSettings, key: String, prompt: String, observation: String, image: String?): String {
-        return decideMeasured(settings,key,prompt,observation,image).content
-    }
-    suspend fun decideMeasured(settings: AppSettings, key: String, prompt: String, observation: String, image: String?): DecisionReply {
-        val payload=ApiProtocol.payload(settings,prompt,observation,image)
-            .put("response_format",JSONObject().put("type","json_object"))
-            .put("temperature",0)
-            .put("max_tokens",2048)
-        val response=requestCompletion(settings,key,payload)
-        val content=ApiProtocol.answer(response)
-        val usage=JSONObject(response).optJSONObject("usage")
-        fun count(name: String): Long? = (usage?.opt(name) as? Number)?.toLong()?.takeIf {it>=0}
-        return DecisionReply(content,count("prompt_tokens"),count("completion_tokens"))
-    }
-    private suspend fun completion(settings: AppSettings,key: String,payload: JSONObject): String {
-        return ApiProtocol.answer(requestCompletion(settings,key,payload))
-    }
+    suspend fun answer(settings: AppSettings, key: String, material: String, image: String? = null): String =
+        ApiProtocol.answer(requestCompletion(settings, key, ApiProtocol.questionPayload(settings, material, image)))
+
+    // The connection check uses synthetic inputs, never a screenshot or a previous question.
+    suspend fun probe(settings: AppSettings, key: String, text: String, image: String? = null): String =
+        ApiProtocol.answer(requestCompletion(settings, key, ApiProtocol.payload(settings, text, image)))
+
     private suspend fun requestCompletion(settings: AppSettings,key: String,payload: JSONObject): String {
         val body = payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
         return execute(Request.Builder().url(ApiProtocol.endpoint(settings.baseUrl, "chat/completions"))

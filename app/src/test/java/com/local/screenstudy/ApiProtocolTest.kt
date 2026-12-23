@@ -18,7 +18,7 @@ class ApiProtocolTest {
         assertNotEquals(ApiProtocol.origin("https://api.example.com"),ApiProtocol.origin("https://other.example.com"))
     }
     @Test fun returnsOnlyFinalContentAndRejectsTruncatedOrInvalidResponses() {
-        assertEquals("42",ApiProtocol.answer(response("stop"," 42 ")))
+        assertEquals(" 42 ",ApiProtocol.answer(response("stop"," 42 ")))
         listOf("length","tool_calls","content_filter","").forEach { reason ->
             assertThrows(StudyException::class.java) { ApiProtocol.answer(response(reason,"partial")) }
         }
@@ -26,37 +26,38 @@ class ApiProtocolTest {
             assertThrows(StudyException::class.java) { ApiProtocol.answer(it) }
         }
     }
-    @Test fun thinkingIsDisabledOnlyForDeepseekAndScreensAreUserData() {
-        val payload=ApiProtocol.payload(AppSettings(),"rules","question","data:image/png;base64,abc")
+    @Test fun textAndImageAskTheSameQuestionWithoutSystemRules() {
+        val payload=ApiProtocol.questionPayload(AppSettings(),"","data:image/png;base64,abc")
         assertEquals("disabled",payload.getJSONObject("thinking").getString("type"))
         assertFalse(payload.getBoolean("stream"))
         val messages=payload.getJSONArray("messages")
-        assertEquals("system",messages.getJSONObject(0).getString("role"))
-        assertEquals("user",messages.getJSONObject(1).getString("role"))
-        assertEquals("image_url",messages.getJSONObject(1).getJSONArray("content").getJSONObject(1).getString("type"))
-        assertFalse(ApiProtocol.payload(AppSettings(baseUrl="https://compatible.example/v1"),"rules","question",null).has("thinking"))
+        assertEquals(1,messages.length())
+        assertEquals("user",messages.getJSONObject(0).getString("role"))
+        val parts=messages.getJSONObject(0).getJSONArray("content")
+        assertEquals("答案是什么？",parts.getJSONObject(0).getString("text"))
+        assertEquals("image_url",parts.getJSONObject(1).getString("type"))
+        assertEquals("data:image/png;base64,abc",parts.getJSONObject(1).getJSONObject("image_url").getString("url"))
+        val other=ApiProtocol.questionPayload(AppSettings(baseUrl="https://compatible.example/v1"),"6×7",null)
+        assertFalse(other.has("thinking"))
+        assertEquals("答案是什么？\n\n6×7",other.getJSONArray("messages").getJSONObject(0).getString("content"))
     }
-    @Test fun uncertaintyDoesNotOverwriteClipboard() {
-        assertFalse(ApiProtocol.canCopy("无法确定"));assertFalse(ApiProtocol.canCopy("未识别到问题"));assertFalse(ApiProtocol.canCopy(""))
-        assertTrue(ApiProtocol.canCopy("B"))
+    @Test fun displayDoesNotRewriteAnyModelReply() {
+        for (reply in listOf("无法确定", "未识别到问题", " A\nB\n", "**结果**\n\n  42 ⭐")) {
+            assertEquals(reply,ApiProtocol.answer(response("stop",reply)))
+        }
     }
-    @Test fun unresolvedRepliesWithPunctuationCanBeReviewedButNotCopied() {
-        assertEquals("未识别到问题",ApiProtocol.unresolvedReason("  “未识别到问题”。\n"))
-        assertEquals("无法确定",ApiProtocol.unresolvedReason("**无法确定。**"))
-        assertFalse(ApiProtocol.canCopy("无法确定！"))
-        assertNull(ApiProtocol.unresolvedReason("1. A\n2. 无法确定"))
-        assertNull(ApiProtocol.unresolvedReason("无法确定性"))
-        assertTrue(ApiProtocol.canCopy("A,C"))
-    }
-    @Test fun reviewKeepsTheQuestionInsteadOfPresentingAnOldAnswer() {
-        val review=SessionState(phase=Phase.REQUESTING,answer="B",copyMessage="已复制",channel="导入图片")
-            .forReview("未识别到问题","6 × 7")
-        assertEquals(Phase.FAILED,review.phase)
-        assertFalse(review.busy)
-        assertEquals("6 × 7",review.reviewText)
-        assertEquals("导入图片",review.channel)
-        assertTrue(review.answer.isEmpty() && review.copyMessage.isEmpty())
-        assertTrue(review.forReview("无法确定","").message.contains("重新框选"))
+    @Test fun selectedModeIsDistinctFromActualServiceStatus() {
+        val selected=SessionState()
+        assertFalse(selected.running)
+        assertTrue(selected.assistantTitle(true).contains("已选无痕模式"))
+        val starting=selected.copy(status=AssistantStatus.STARTING)
+        assertFalse(starting.running)
+        assertTrue(starting.assistantTitle(true).contains("启动中"))
+        val active=starting.copy(status=AssistantStatus.NATIVE)
+        assertTrue(active.running)
+        assertEquals("无痕助手运行中",active.assistantTitle(false))
+        assertEquals("助手已暂停",active.copy(paused=true).assistantTitle(true))
+        assertEquals("普通悬浮窗运行中",active.copy(status=AssistantStatus.OVERLAY).assistantTitle(true))
     }
     @Test fun cancelledAndSupersededJobsCannotCommitResults() {
         val gate=RequestGate();val first=gate.next();assertTrue(gate.isCurrent(first))

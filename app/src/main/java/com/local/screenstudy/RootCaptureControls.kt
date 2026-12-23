@@ -39,7 +39,7 @@ internal fun RootCaptureControls(activity: Activity, graph: StudyGraph, config: 
     RootMethod.entries.forEach {method ->
         val enabled=!busy && !session.busy && (method!=RootMethod.SURFACE || Build.VERSION.SDK_INT==29)
         Row(Modifier.fillMaxWidth().clickable(enabled=enabled) {
-            scope.launch {graph.settings.save(graph.settings.settings.value.copy(rootMethod=method.name));RootCapture.retry()}
+            scope.launch {graph.settings.update { it.copy(rootMethod=method.name) };RootCapture.retry()}
         },verticalAlignment=Alignment.CenterVertically) {
             RadioButton(selected==method,onClick=null,enabled=enabled)
             Column(Modifier.padding(start=12.dp).weight(1f)) {
@@ -51,7 +51,7 @@ internal fun RootCaptureControls(activity: Activity, graph: StudyGraph, config: 
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
         Text("识别时优先使用所选 Root 方式",Modifier.weight(1f))
         Switch(config.rootFirst,enabled=!busy && !session.busy,onCheckedChange={value ->
-            scope.launch {graph.settings.save(graph.settings.settings.value.copy(rootFirst=value))}
+            scope.launch {graph.settings.update { it.copy(rootFirst=value) }}
         })
     }
     Text("某个通道报告受保护或失败时，继续尝试其他通道。SurfaceControl 在 Android 10 上尝试包含安全图层；硬件保护视频仍可能没有画面。",style=MaterialTheme.typography.bodySmall)

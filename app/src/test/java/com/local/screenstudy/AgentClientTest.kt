@@ -32,7 +32,7 @@ class AgentClientTest {
     @After fun cleanup() {server.shutdown()}
     @Test fun sendsAuthenticatedCompatibleRequestAndReturnsAnswer()=runBlocking {
         server.enqueue(MockResponse().setBody("{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":\"42\",\"reasoning_content\":\"hidden\"}}]}"))
-        assertEquals("42",agent.answer(config,"dummy-test-key","only answer","6*7"))
+        assertEquals("42",agent.answer(config,"dummy-test-key","6*7"))
         val request=server.takeRequest(2,TimeUnit.SECONDS)!!
         assertEquals("/v1/chat/completions",request.path)
         assertEquals("Bearer dummy-test-key",request.getHeader("Authorization"))
@@ -40,45 +40,35 @@ class AgentClientTest {
     }
     @Test fun redirectsDoNotForwardCredentials()=runBlocking {
         server.enqueue(MockResponse().setResponseCode(302).addHeader("Location",server.url("/stolen")))
-        val failure=try {agent.answer(config,"dummy-test-key","rule","q");null} catch(e: ApiException){e}
+        val failure=try {agent.answer(config,"dummy-test-key","q");null} catch(e: ApiException){e}
         assertEquals(302,failure?.statusCode);assertEquals(1,server.requestCount)
     }
     @Test fun providerErrorBodiesAndOversizedAnswersAreNotShown()=runBlocking {
         server.enqueue(MockResponse().setResponseCode(401).setBody("sensitive-debug-content"))
-        val error=try {agent.answer(config,"dummy-test-key","rule","q");null} catch(e: StudyException){e}
+        val error=try {agent.answer(config,"dummy-test-key","q");null} catch(e: StudyException){e}
         assertNotNull(error);assertFalse(error!!.userMessage.contains("sensitive-debug-content"))
         server.enqueue(MockResponse().setBody("x".repeat(2_000_001)))
-        val large=try {agent.answer(config,"dummy-test-key","rule","q");null} catch(e: StudyException){e}
+        val large=try {agent.answer(config,"dummy-test-key","q");null} catch(e: StudyException){e}
         assertTrue(large!!.userMessage.contains("过大"))
     }
     @Test fun cancellationDoesNotDeliverLateAnswer()=runBlocking {
         server.enqueue(MockResponse().setBody("{\"choices\":[]}").setBodyDelay(2,TimeUnit.SECONDS))
-        val deferred=async(kotlinx.coroutines.Dispatchers.Default) {agent.answer(config,"dummy-test-key","rule","q")}
+        val deferred=async(kotlinx.coroutines.Dispatchers.Default) {agent.answer(config,"dummy-test-key","q")}
         assertNotNull(server.takeRequest(3,TimeUnit.SECONDS))
         deferred.cancelAndJoin();assertTrue(deferred.isCancelled)
         assertEquals(1,server.requestCount)
     }
-    @Test fun structuredAgentReturnsStopAndReceivesExecutionErrors()=runBlocking {
-        val stop="""{"action":"stop","purpose":"stop","summary":"重复操作失败"}"""
-        val response=org.json.JSONObject().put("choices",org.json.JSONArray().put(org.json.JSONObject().put("finish_reason","stop")
-            .put("message",org.json.JSONObject().put("content",stop))))
-        server.enqueue(MockResponse().setBody(response.toString()))
-        val observation="""{"history":[{"action":"tap","succeeded":false,"error":"ACTION_REJECTED"}]}"""
-        assertEquals(stop,agent.decide(config,"dummy-test-key","Return one JSON action",observation,null))
-        val request=server.takeRequest(2,TimeUnit.SECONDS)!!
-        val body=org.json.JSONObject(request.body.readUtf8())
-        assertEquals("json_object",body.getJSONObject("response_format").getString("type"))
-        assertEquals(0,body.getInt("temperature"))
-        assertTrue(body.getJSONArray("messages").getJSONObject(1).getString("content").contains("ACTION_REJECTED"))
-    }
-    @Test fun measuresReportedUsageWithoutInventingMissingCounts()=runBlocking {
-        val answer=org.json.JSONObject().put("choices",org.json.JSONArray().put(org.json.JSONObject().put("finish_reason","stop")
-            .put("message",org.json.JSONObject().put("content","{}")))).put("usage",org.json.JSONObject().put("prompt_tokens",123).put("completion_tokens",17))
-        server.enqueue(MockResponse().setBody(answer.toString()))
-        val measured=agent.decideMeasured(config,"dummy-test-key","JSON","question",null)
-        assertEquals(123L,measured.promptTokens);assertEquals(17L,measured.completionTokens)
-        answer.remove("usage");server.enqueue(MockResponse().setBody(answer.toString()))
-        val unknown=agent.decideMeasured(config,"dummy-test-key","JSON","question",null)
-        assertNull(unknown.promptTokens);assertNull(unknown.completionTokens)
+    @Test fun oneManualSubmissionSendsOnlyTheCurrentQuestionAndPreservesNewlines()=runBlocking {
+        val reply="第一行\n\n**第二行**  \n"
+        val body=org.json.JSONObject().put("choices",org.json.JSONArray().put(org.json.JSONObject()
+            .put("finish_reason","stop").put("message",org.json.JSONObject().put("content",reply))))
+        server.enqueue(MockResponse().setBody(body.toString()))
+        assertEquals(reply,agent.answer(config,"dummy-test-key","第一题\nA. 甲\nB. 乙"))
+        val posted=org.json.JSONObject(server.takeRequest(2,TimeUnit.SECONDS)!!.body.readUtf8())
+        assertFalse(posted.has("response_format"))
+        val messages=posted.getJSONArray("messages")
+        assertEquals(1,messages.length())
+        assertEquals("答案是什么？\n\n第一题\nA. 甲\nB. 乙",messages.getJSONObject(0).getString("content"))
+        assertEquals(1,server.requestCount)
     }
 }

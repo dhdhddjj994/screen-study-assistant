@@ -6,7 +6,7 @@
 1. AccessibilityService.takeScreenshotOfWindow 与 takeScreenshot：
    https://developer.android.com/reference/android/accessibilityservice/AccessibilityService
    窗口截图可避免无障碍覆盖层干扰；整屏截图是独立候选。旧版仅特定错误才重试整屏，新版把通道异常、空白和文字识别失败纳入切换。
-   Android 14+ 手动扫描先窗口后整屏；Android 11–13 使用整屏。自动模式优先整屏，只有明确完整屏幕坐标且尺寸匹配才允许视觉坐标点击。
+   Android 14+ 手动扫描先窗口后整屏；Android 11–13 使用整屏。
 2. MediaProjection：
    https://developer.android.com/media/grow/media-projection
    开源参考：https://github.com/dkrivoruchko/ScreenStream

@@ -50,7 +50,7 @@ object ContentPreparer {
         task.addOnCompleteListener { owned.recycle();recognizer.close() }
         try {
             val text=task.await().text
-            if(text.isBlank()) throw StudyException("未识别到文字，请框选清晰题目或使用支持图片的模型")
+            if(text.isBlank()) throw StudyException("图片中没有读到文字，请重新框选或输入题目")
             return text
         } catch(e: kotlinx.coroutines.CancellationException) { throw e }
         catch(e: StudyException) { throw e }

@@ -6,7 +6,6 @@ data class AppSettings(
     val visionVerified: Boolean = false,
     val autoCopy: Boolean = true,
     val consentOrigin: String = "",
-    val automaticMode: Boolean = false,
     val volumeKeyShortcut: Boolean = true,
     val rootMethod: String = "PNG",
     val rootFirst: Boolean = true,
@@ -15,29 +14,27 @@ data class AppSettings(
 
 enum class Phase { IDLE, CAPTURING, CAPTURED, PREPARING, REQUESTING, COMPLETED, NEEDS_PERMISSION, FAILED }
 
+enum class AssistantStatus { STOPPED, STARTING, OVERLAY, NATIVE }
+
 data class SessionState(
-    val running: Boolean = false,
+    val status: AssistantStatus = AssistantStatus.STOPPED,
     val paused: Boolean = false,
     val phase: Phase = Phase.IDLE,
     val message: String = "准备就绪",
     val answer: String = "",
     val copyMessage: String = "",
     val channel: String = "",
-    val automaticMode: Boolean = false,
-    val autoActive: Boolean = false,
-    val autoStep: Int = 0,
-    val autoTrace: List<String> = emptyList(),
-    val reviewText: String = "",
 ) {
-    val busy: Boolean get() = autoActive || phase in setOf(Phase.CAPTURING, Phase.PREPARING, Phase.REQUESTING)
+    val running: Boolean get() = status == AssistantStatus.OVERLAY || status == AssistantStatus.NATIVE
+    val busy: Boolean get() = phase in setOf(Phase.CAPTURING, Phase.PREPARING, Phase.REQUESTING)
 
-    fun forReview(reason: String, draft: String): SessionState {
-        val hint = when {
-            draft.isBlank() -> "图片中未能读出题目，请重新框选或手动输入"
-            reason == "未识别到问题" -> "模型没有找到题目，请校对文字或重新框选题干和选项"
-            else -> "模型无法确定答案，请检查题干、选项和图中条件是否完整"
-        }
-        return copy(phase = Phase.FAILED, message = hint, answer = "", copyMessage = "", reviewText = draft)
+    fun assistantTitle(stealthSelected: Boolean): String = when {
+        paused && running -> "助手已暂停"
+        status == AssistantStatus.STARTING -> "助手启动中…"
+        status == AssistantStatus.NATIVE -> "无痕助手运行中"
+        status == AssistantStatus.OVERLAY -> "普通悬浮窗运行中"
+        stealthSelected -> "已选无痕模式，等待启动"
+        else -> "普通悬浮窗，等待启动"
     }
 }
 

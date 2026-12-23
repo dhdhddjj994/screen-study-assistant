@@ -20,12 +20,18 @@ object ApiProtocol {
         encodedPath("$path/$suffix")
     }.build()
 
-    fun payload(settings: AppSettings, prompt: String, text: String, imageDataUrl: String?): JSONObject {
+    private const val QUESTION = "答案是什么？"
+
+    fun questionPayload(settings: AppSettings, material: String, image: String?): JSONObject {
+        val text = if (material.isBlank()) QUESTION else "$QUESTION\n\n$material"
+        return payload(settings, text, image)
+    }
+
+    fun payload(settings: AppSettings, text: String, imageDataUrl: String?): JSONObject {
         val content: Any = if (imageDataUrl == null) text else JSONArray().put(JSONObject().put("type", "text").put("text", text))
             .put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", imageDataUrl)))
         return JSONObject().put("model", settings.model).put("stream", false).put("max_tokens", 4096)
-            .put("messages", JSONArray().put(JSONObject().put("role", "system").put("content", prompt))
-                .put(JSONObject().put("role", "user").put("content", content)))
+            .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", content)))
             .apply { if (base(settings.baseUrl).host == "api.deepseek.com") put("thinking", JSONObject().put("type", "disabled")) }
     }
     fun answer(json: String): String {
@@ -39,16 +45,10 @@ object ApiProtocol {
             val message = choice.getJSONObject("message")
             val value = message.opt("content")
             if (value !is String || value.isBlank()) throw StudyException("服务返回空答案，请重试")
-            value.trim()
+            value
         } catch (e: StudyException) { throw e }
         catch (_: Exception) { throw StudyException("服务返回的数据格式不兼容") }
     }
-    fun unresolvedReason(answer: String): String? {
-        val value = answer.trim { it.isWhitespace() || it in "“”‘’\"'*。.!！…`" }
-        return value.takeIf { it == "未识别到问题" || it == "无法确定" }
-    }
-
-    fun canCopy(answer: String) = answer.isNotBlank() && unresolvedReason(answer) == null
     fun httpError(code: Int): String = when (code) {
         400, 422 -> "模型不支持当前请求，检查模型名称或改用文字识别"
         401, 403 -> "Key 无效或没有访问权限，请检查连接设置"

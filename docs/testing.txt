@@ -1,3 +1,12 @@
+0.6.3 手动问答检查
+
+- 运行 :app:testDebugUnitTest 和 :app:assembleDebug。模拟服务应只收到一条用户消息，包含固定问句和本次题目或图片，回复中的换行与空格须保留。
+- 用自造题测试输入、导入、扫描及框选。检查浮窗和应用内显示相同，取消的请求不应再更新剪贴板。
+- 切换无痕模式并重开应用，检查选择保留。连接测试结束后不应覆盖选择。启动、暂停、失败、停止分别核实标题和通知。
+- 长按悬浮球应打开工具。检查通知、设置和工具中均无自动作答入口。确认助手不会点击、填写或提交其他应用的页面。
+
+以下为旧版历史记录，不代表本版真机实测结果。
+
 测试与验证范围
 
 源码版本：0.4.0
@@ -35,8 +44,6 @@ Instrumentation 会重启应用进程，之后可能需要重新开关本应用�
 - 本地 WebView 页面 18 + 24：返回 42，并显示已复制。
 - SurfaceView 独立绘图层 6 x 7：返回 42，并显示已复制。
 - FLAG_SECURE 自造页：拒绝截图，显示系统保护提示。
-- 自动混合题：单选、多选、填空 3/3，错误提交 0；滚动找到提交按钮、横向翻页，11 步后主动结束。
-- 早期版本另测过四向滑动、连续无变化后的 Agent 停止、点击暂停、切换应用中止。没有把这些旧版记录视作 0.4.0 的完整重复验收。
 - 0.4.0 未单独强制真实 MediaProjection 或控件文字成为最终备用；故障切换逻辑由注入失败的设备测试覆盖。屏幕共享曾在早期版本真机通过。
 - 真实接口验证使用自行配置的服务，会产生 API 请求和相应费用；仓库不包含可用 Key。
 
@@ -45,8 +52,7 @@ Instrumentation 会重启应用进程，之后可能需要重新开关本应用�
 
 adb -s <device> shell am start -f 0x10008000 -n com.local.screenstudy.test/com.local.screenstudy.QuestionFixtureActivity --ez canvas true
 
-将 canvas 改成 web、surface、auto、gestures、stuck 或 secure，可打开对应样例。
-运行自动循环期间不要用 uiautomator dump 取证：它可能暂时断开无障碍服务并触发暂停。可观察悬浮球、运行通知或自造页的截图。
+将 canvas 改成 web、surface 或 secure，可打开对应样例。
 完成后停止助手，再卸载 com.local.screenstudy.test 即可清理测试样本；不要卸载主应用来清理样例。
 
 Root 后端
@@ -70,37 +76,8 @@ Root 后端
 0.5.0 新验收：RootMethodsTest 仅在 -e authorizedRoot true 且 API29 时运行，使用自造普通/FLAG_SECURE 画布页验证 PNG、RAW 和 SurfaceControl，检查题目 OCR、像素颜色与生产路由；测试截图写入应用 externalFiles/root-comparison，仅用于验收，产品预览不写磁盘。CaptureFallbackTest 的安全窗口用例改为验证继续尝试 Root。旧版拒绝安全窗口和未验证Magisk的段落仅描述0.4.0历史结果。
 2026-11-02：新增仅测试APK的DrmBoundaryActivity/DrmBoundaryCaptureTest，比较普通、安全标记和EGL保护缓冲区。当前一加5T SurfaceControl可截安全标记层，保护GPU区域仍黑屏；Widevine L3且硬件会话未建立，不等同L1 DRM播放测试。完整证据在本地verification/drm/acceptance.txt。
 
-0.5.1 自动模式回归（需连接已启用无障碍的设备）
-- Android10部分厂商系统在instrumentation启动目标应用时不重新绑定已死的无障碍连接；此环境不以等待超时判断产品逻辑。实际控件回归在普通debug应用进程运行，不通过uiautomator抓树。
-- 安装debug主包和测试APK，打开主应用，确认增强识别已连接，再运行：
-  adb -s <device> shell run-as com.local.screenstudy am start --user 0 -n com.local.screenstudy/.automation.ObservationVerifierActivity
-  adb -s <device> shell cat /sdcard/Android/data/com.local.screenstudy/files/observation-verification.txt
-  PASS all 表示选中状态、题目替换、滚动提交、新输入框与填入值均经生产AutomationDevice验证。此入口仅debug构建存在且不对其他应用导出；只操作固定的自造测试APK。
-- RootMethodsTest#automaticSessionReturnsFreshFramesAndClosesHelper：使用真实Root验证同会话两帧来自不同页面、辅助进程存活及关闭；与普通/secure图层回归一起使用-e authorizedRoot true运行。
-- 真正的模型端到端测试单独进行；不会将上述固定操作脚本的成功当作模型自动作答完成。
-
-0.6.0 可复用答题框架
-本地构建：.\build.ps1（完整构建、JVM单测、lint和独立测试APK）。
-新增QuizFrameworkTest覆盖一次分析后连续操作、新题独立求解、选项重排、多选取消多余项、原始输入值核验、无变化/拒绝动作、题干/布局/应用/尺寸/图形变化、显式题型变化、隐藏提交按钮、同题重复提交和非法流程拒绝。AgentClientTest核验服务usage存在与缺失的计数处理。
-
-真机样本在独立测试APK QuestionFixtureActivity：
-  adb shell am start -f 0x10008000 -n com.local.screenstudy.test/com.local.screenstudy.QuestionFixtureActivity --ez repeat true
-连续6道不同答案、正确选项A/B/C轮换；验收应同时检查正确6/6、错误提交0，以及日志中首次analyze、后续solve和local=true提交，不能仅凭最后成绩声称模板被复用。
-  增加 --ez changes true：第三题插入新文字控件，必须重新完整分析；其余题仍能复用匹配结构。
-  增加 --ez stall true：提交按钮不推进，必须回报无变化并停止，不能不断本地提交。
-  --ez auto true：原有单选、多选、填空、隐藏提交和向右翻页；可增加 --ez secure true 验证Root安全标记页。
-  --ez gestures true 或 --ez stuck true：继续验证单步回退与故障停止。
-暂停/切换应用验收应在完整分析后、本地流程运行期间触发，并等待确认无后续动作、SurfaceCaptureHelper退出。
-
-debug仅在自造测试APK前台输出StudyAutoQA：REQUEST(mode=analyze/solve)、ACTION(local=true/false)与STATS。
-requests是发起请求数；analyses/solves区分完整分析与精简求解；local是本地流程尝试的动作数；captures是截图路由尝试数。
-promptTokens/completionTokens仅累计服务实际报告的usage；usageReported小于requests时不得把该合计视为完整用量。请求减少比例不等于账单费用减少比例。
-测试记录不跟随源码发布；外部真实题库、完整45分钟运行及所有厂商兼容性仍需另验。
-
 0.6.1 音量快捷键提示验收：在自造题上按住音量加超过1秒，确认仅启动一次并弹出“运行中”；再次长按弹出“已停止”，短按不触发。通过快捷键启动的任务自然完成、异常退出或从通知停止时也显示“已停止”。截图应等待Toast入场动画；系统可能先显示Magisk授权提示。恢复测试前的音量、无障碍设置，停止助手后确认无残留Root截图进程。
 
 0.6.2 长按与启动状态回归
 - VolumeHoldGestureTest新增4项：持续按住时更改downTime且repeatCount=0不能重新触发；取消后的新时间戳不能重新计时；另一设备不能覆盖当前按下；松手时间戳变化仍只结束当前按住一次。旧实现4项失败，修复后全部通过。
-- 真机在桌面及助手自身页长按：只触发一次，直接提示先打开题目，不能先变成运行中再退出；在有效自造题页持续按住5秒仍运行，松手后下一次长按才停止。
 - debug的StudyVolumeQA仅记录触发来源、忙闲状态与控制开关，不记录题目、按键原始事件或凭据。
-- 完成面向用户的快捷键修复验收后，保留已启用的增强识别和助手处于自动待命，仅停止当前答题任务、清理Root辅助进程并恢复测试音量。避免还原必要依赖到关闭状态导致交付后无响应。

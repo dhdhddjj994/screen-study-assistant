@@ -21,7 +21,6 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import android.widget.Toast
 import com.local.screenstudy.MainActivity
 import com.local.screenstudy.Phase
 import com.local.screenstudy.SessionState
@@ -52,14 +51,11 @@ class OverlayController(private val context: Context, private val graph: StudyGr
     private var copyStatus: TextView?=null
     private val orb=TextView(context).apply {
         setTextColor(ink);textSize=14f;gravity=Gravity.CENTER;text="扫描"
-        background=round(accent,30);contentDescription="扫描当前屏幕，长按切换自动模式"
+        background=round(accent,30);contentDescription="扫描当前屏幕，长按打开工具"
         setOnClickListener { graph.onOrbClick() }
         setOnLongClickListener {
-            removePanel()
-            val automatic=!graph.state.value.automaticMode
-            graph.setAutomaticMode(automatic)
             performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-            Toast.makeText(context,if(automatic) "自动模式 · 悬浮球已隐藏，长按音量加或通过通知开始" else "手动模式 · 点击扫描",Toast.LENGTH_SHORT).show()
+            showTools()
             true
         }
     }
@@ -76,20 +72,15 @@ class OverlayController(private val context: Context, private val graph: StudyGr
     fun setScreenVisible(value: Boolean) { screenVisible=value;if(!value) removePanel();updateOrbVisibility() }
     fun hideForCapture() { hidden=true;orb.visibility=View.INVISIBLE;removePanel() }
     fun restoreAfterCapture() { hidden=false;updateOrbVisibility() }
-    private fun updateOrbVisibility(state: SessionState=graph.state.value) {
-        orb.visibility=if(!state.automaticMode && !hidden && screenVisible && cropView==null) View.VISIBLE else View.INVISIBLE
+    private fun updateOrbVisibility() {
+        orb.visibility=if(!hidden && screenVisible && cropView==null) View.VISIBLE else View.INVISIBLE
     }
     fun render(state: SessionState) {
-        updateOrbVisibility(state)
-        orb.text=when {state.autoActive -> "暂停";state.busy -> "取消";state.automaticMode -> "自动";else -> "扫描" }
-        orb.contentDescription=(when {state.autoActive -> "自动作答运行中，点击暂停";state.busy -> "点击取消当前扫描";state.automaticMode -> "点击开始自动作答";else -> "点击扫描当前屏幕"})+
-            if(state.automaticMode) "，长按切换手动模式" else "，长按切换自动模式"
-        orb.background=round(if(state.autoActive) Color.rgb(88,58,30) else accent,30).apply {
-            if(state.automaticMode) setStroke(dp(2),if(state.autoActive) accent else ink)
-        }
-        orb.setTextColor(if(state.autoActive) accent else ink)
+        updateOrbVisibility()
+        orb.text=if(state.busy) "取消" else "扫描"
+        orb.contentDescription=if(state.busy) "点击取消当前扫描" else "点击扫描当前屏幕，长按打开工具"
         if(state.busy) removePanel()
-        if(!state.automaticMode && !hidden && screenVisible && cropView==null) {
+        if(!hidden && screenVisible && cropView==null) {
             if(state.phase==Phase.COMPLETED && (lastPhase!=state.phase || lastAnswer!=state.answer)) showAnswer(state)
             else if(state.phase in setOf(Phase.FAILED,Phase.NEEDS_PERMISSION) && lastPhase!=state.phase) showError(state)
         }
@@ -98,7 +89,7 @@ class OverlayController(private val context: Context, private val graph: StudyGr
     }
     private fun showAnswer(state: SessionState) {
         val box=panelBox()
-        val heading=label("最终答案",12,muted)
+        val heading=label("AI 回复",12,muted)
         box.addView(heading)
         val scroll=ScrollView(context)
         val answerView=label(state.answer,if(state.answer.length<14) 28 else 18,text).apply { setTextIsSelectable(true);setPadding(0,dp(12),0,dp(12)) }
@@ -115,12 +106,7 @@ class OverlayController(private val context: Context, private val graph: StudyGr
         val box=panelBox();val heading=label(if(state.phase==Phase.NEEDS_PERMISSION) "需要授权" else "暂时无法回答",14,muted)
         box.addView(heading);box.addView(label(state.message,17,text).apply { setPadding(0,dp(12),0,dp(12)) })
         if(state.phase==Phase.NEEDS_PERMISSION) box.addView(button("授权屏幕共享",true) { removePanel();launch(ProjectionConsentActivity::class.java) })
-        if(state.reviewText.isNotBlank()) {
-            box.addView(button("校对题目",true) { removePanel();openMain("manual") })
-            box.addView(row(button("重新框选") { removePanel();graph.scan(true) },button("收起") { removePanel() }))
-        } else {
-            box.addView(row(button("手动输入") { removePanel();openMain("manual") },button("收起") { removePanel() }))
-        }
+        box.addView(row(button("手动输入") { removePanel();openMain("manual") },button("收起") { removePanel() }))
         attachPanel(box,heading)
     }
     fun showTools() {
@@ -128,9 +114,7 @@ class OverlayController(private val context: Context, private val graph: StudyGr
         val box=panelBox();val heading=label("学习助手",15,muted);box.addView(heading)
         val state=graph.state.value
         box.addView(label(state.message,14,text).apply {setPadding(0,dp(8),0,dp(4))})
-        if(state.automaticMode) box.addView(label("本次已运行 ${state.autoStep} 步",12,muted))
-        box.addView(button(if(state.automaticMode) "切换为手动扫描" else "切换为自动作答",true) { removePanel();graph.setAutomaticMode(!state.automaticMode) })
-        if(!state.automaticMode) box.addView(button("框选题目") { removePanel();graph.scan(true) })
+        box.addView(button("框选题目",true) { removePanel();graph.scan(true) })
         box.addView(button("手动输入 / 导入图片") { removePanel();openMain("manual") })
         box.addView(button("授权屏幕共享") { removePanel();launch(ProjectionConsentActivity::class.java) })
         box.addView(button(if(graph.state.value.paused) "恢复" else "暂停") { graph.togglePause();removePanel() })

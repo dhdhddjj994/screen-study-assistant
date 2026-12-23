@@ -12,6 +12,7 @@ import android.os.IBinder
 import android.provider.Settings
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import com.local.screenstudy.AssistantStatus
 import com.local.screenstudy.StudyApplication
 import com.local.screenstudy.capture.ProjectionForegroundService
 import kotlinx.coroutines.CoroutineScope
@@ -24,6 +25,11 @@ class AssistantForegroundService : Service() {
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
     private val graph get() = (application as StudyApplication).graph
     private var overlay: OverlayController?=null
+    private var stopReason = "已停止"
+    private fun fail(message: String) {
+        stopReason = message
+        stopSelf()
+    }
     private val lockReceiver=object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if(intent.action == Intent.ACTION_SCREEN_OFF) {
@@ -44,31 +50,38 @@ class AssistantForegroundService : Service() {
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if(intent?.action == "STOP") { stopSelf(); return START_NOT_STICKY }
-        if(intent?.action == "PAUSE") { graph.togglePause(); return START_NOT_STICKY }
-        if(intent?.action == "AUTO_TOGGLE") { if(graph.state.value.running && graph.state.value.automaticMode) graph.onOrbClick(); return START_NOT_STICKY }
-        if(graph.settings.settings.value.stealthMode) {
-            if(graph.stealthActive.value) { graph.report("无痕助手已在运行"); return START_NOT_STICKY }
-            graph.startStealth { ok,message ->
-                if(!ok) { graph.report(message); stopSelf() } else graph.running(true)
-            }
-            scope.launch { graph.state.collect {
-                try { getSystemService(NotificationManager::class.java).notify(101,ServiceNotifications.assistant(this@AssistantForegroundService,it)) }
-                catch(_: Exception) { graph.report("通知服务异常");stopSelf() }
-            } }
+        if(intent?.action == "PAUSE") {
+            if(graph.state.value.running) graph.togglePause()
             return START_NOT_STICKY
         }
-        if(!Settings.canDrawOverlays(this)) { graph.report("请先允许显示悬浮窗"); stopSelf(); return START_NOT_STICKY }
-        if(overlay == null) {
+        if (graph.state.value.status != AssistantStatus.STOPPED) return START_NOT_STICKY
+        graph.cancel()
+        graph.setStatus(AssistantStatus.STARTING, "正在启动助手")
+        if(graph.settings.settings.value.stealthMode) {
+            graph.startStealth(::fail)
+        } else {
+            if(!Settings.canDrawOverlays(this)) {
+                fail("请先允许显示悬浮窗")
+                return START_NOT_STICKY
+            }
             try {
-                overlay=OverlayController(this,graph).also { graph.overlay=it;it.show() }
-                graph.running(true)
-                scope.launch { graph.state.collect {
-                    try {
-                        overlay?.render(it)
-                        getSystemService(NotificationManager::class.java).notify(101,ServiceNotifications.assistant(this@AssistantForegroundService,it))
-                    } catch(_: Exception) { graph.report("悬浮窗权限已变化，请重新开启助手");stopSelf() }
-                } }
-            } catch(_: Exception) { graph.report("无法显示悬浮窗，请检查系统权限"); stopSelf() }
+                overlay=OverlayController(this,graph)
+                graph.overlay=overlay
+                overlay?.show()
+                graph.setStatus(AssistantStatus.OVERLAY, "悬浮窗已启动，点击悬浮球扫描")
+            } catch(_: Exception) {
+                fail("无法显示悬浮窗，请检查系统权限")
+                return START_NOT_STICKY
+            }
+        }
+        scope.launch {
+            graph.state.collect { state ->
+                try {
+                    overlay?.render(state)
+                    getSystemService(NotificationManager::class.java).notify(101,
+                        ServiceNotifications.assistant(this@AssistantForegroundService,state))
+                } catch(_: Exception) { fail("悬浮窗或通知服务异常，请检查权限") }
+            }
         }
         return START_NOT_STICKY
     }
@@ -77,7 +90,7 @@ class AssistantForegroundService : Service() {
         // Stop the state observer before publishing teardown state, otherwise it can re-post
         // notification 101 after Android has already removed the foreground notification.
         scope.cancel()
-        graph.cancel("已停止"); graph.running(false)
+        graph.cancel(stopReason); graph.setStatus(AssistantStatus.STOPPED, stopReason)
         graph.overlay=null;overlay?.destroy();overlay=null
         graph.stopStealth()
         stopService(Intent(this,ProjectionForegroundService::class.java))

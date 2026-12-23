@@ -83,8 +83,11 @@ class StealthBridge(private val context: Context) {
                 out.println("AUTH $token")
                 out.println("SIZE ${bounds.width()} ${bounds.height()} ${context.resources.displayMetrics.densityDpi}")
                 reader = BufferedReader(InputStreamReader(sock.getInputStream()))
+                sock.soTimeout = 5000
+                if (reader?.readLine() != "READY") throw StudyException("无痕组件未能确认启动")
+                sock.soTimeout = 0
+                withContext(Dispatchers.Main.immediate) { if (!stopped) onResult(true, "") }
                 readJob = launch { readLoop(sock) }
-                withContext(Dispatchers.Main.immediate) { onResult(true, "") }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -119,7 +122,7 @@ class StealthBridge(private val context: Context) {
         synchronized(this) { runCatching { writer?.println(line) } }
     }
 
-    fun sendB64(command: String, text: String) {
+    private fun sendB64(command: String, text: String) {
         val encoded = Base64.encodeToString(text.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
         send("$command $encoded")
     }
@@ -131,6 +134,10 @@ class StealthBridge(private val context: Context) {
 
     fun pushState(state: SessionState) {
         if (!active) return
+        if (lastAnswer?.isNotEmpty() == true && state.answer.isEmpty()) {
+            send("CLEAR")
+            lastCopy = null
+        }
         if (state.phase != lastPhase) {
             lastPhase = state.phase
             send("PHASE ${state.phase.name}")
