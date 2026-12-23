@@ -34,11 +34,16 @@ struct SP {
     explicit operator bool() const { return ptr != nullptr; }
 };
 
-// Unified shape across Android 10..16. createSurface returns sp<SurfaceControl>
+// Unified shape across Android 10..17. createSurface returns sp<SurfaceControl>
 // through sret, so the compiler supplies the hidden result pointer itself.
 using SccCreateSurface = SP<void> (*)(void* thiz, void* name, uint32_t w, uint32_t h,
                                       int32_t format, uint32_t flags, void* parent,
                                       void* meta, uint32_t* transformHint);
+
+// Layer ordering value used for the overlay. If Transaction::setLayer is not
+// exported by a vendor libgui, an invisible 1x1 anchor surface is created and
+// the overlay is ordered relative to it instead.
+constexpr int32_t kTopLayerZ = INT32_MAX - 100;
 
 struct Symbols {
     void* libgui = nullptr;
@@ -58,6 +63,7 @@ struct Symbols {
     void (*TrxC2)(void*) = nullptr;
     void (*TrxD2)(void*) = nullptr;
     void* (*TrxSetLayer)(void*, const void*, int32_t) = nullptr;
+    void* (*TrxSetRelativeLayer)(void*, const void*, const void*, int32_t) = nullptr;
     void* (*TrxSetTrustedOverlay)(void*, const void*, bool) = nullptr;
     void* (*TrxSetPosition)(void*, const void*, float, float) = nullptr;
     void* (*TrxShow)(void*, const void*) = nullptr;
@@ -65,6 +71,14 @@ struct Symbols {
     SP<void> (*ScGetSurface)(void*) = nullptr;
 
     int sdk = 0;
+
+    // Resolves a symbol and logs an error when it is missing; callers decide
+    // whether a missing symbol is fatal.
+#define RESOLVE(store, handle, symbol)                                       \
+    do {                                                                     \
+        *(void**)&(store) = dlsym((handle), (symbol));                       \
+        if ((store) == nullptr) ST_ERR("surface: missing symbol " symbol);   \
+    } while (0)
 
     bool load(int apiLevel) {
         sdk = apiLevel;
@@ -79,21 +93,16 @@ struct Symbols {
             ST_ERR("surface: private libs unavailable: %s", dlerror());
             return false;
         }
-#define RESOLVE(store, name, handle, symbol)                                 \
-    do {                                                                     \
-        *(void**)&(store) = dlsym((handle), (symbol));                       \
-        if ((store) == nullptr) ST_ERR("surface: missing symbol " symbol);   \
-    } while (0)
 
-        RESOLVE(String8C2, _, libutils, "_ZN7android7String8C2EPKc");
-        RESOLVE(String8D2, _, libutils, "_ZN7android7String8D2Ev");
+        RESOLVE(String8C2, libutils, "_ZN7android7String8C2EPKc");
+        RESOLVE(String8D2, libutils, "_ZN7android7String8D2Ev");
         RefBaseDec = (void (*)(void*, const void*))dlsym(libutils, "_ZN7android7RefBase9decStrongEPKv");
         if (!RefBaseDec)
             RefBaseDec = (void (*)(void*, const void*))dlsym(libutils, "_ZNK7android7RefBase9decStrongEPKv");
         if (!RefBaseDec) ST_ERR("surface: missing RefBase::decStrong");
 
-        RESOLVE(SccC2, _, libgui, "_ZN7android21SurfaceComposerClientC2Ev");
-        RESOLVE(SccD2, _, libgui, "_ZN7android21SurfaceComposerClientD2Ev");
+        RESOLVE(SccC2, libgui, "_ZN7android21SurfaceComposerClientC2Ev");
+        RESOLVE(SccD2, libgui, "_ZN7android21SurfaceComposerClientD2Ev");
         SccInitCheck = (int32_t(*)(void*))dlsym(libgui, "_ZNK7android21SurfaceComposerClient9initCheckEv");
         if (!SccInitCheck)
             SccInitCheck = (int32_t(*)(void*))dlsym(libgui, "_ZN7android21SurfaceComposerClient9initCheckEv");
@@ -133,16 +142,21 @@ struct Symbols {
             return false;
         }
         if (sdk >= 29 && sdk <= 33) {
-            RESOLVE(LayerMetaC2, _, libgui, "_ZN7android13LayerMetadataC2Ev");
+            RESOLVE(LayerMetaC2, libgui, "_ZN7android13LayerMetadataC2Ev");
         } else {
-            RESOLVE(LayerMetaC2, _, libgui, "_ZN7android3gui13LayerMetadataC2Ev");
+            RESOLVE(LayerMetaC2, libgui, "_ZN7android3gui13LayerMetadataC2Ev");
         }
 
-        RESOLVE(TrxC2, _, libgui, "_ZN7android21SurfaceComposerClient11TransactionC2Ev");
-        RESOLVE(TrxD2, _, libgui, "_ZN7android21SurfaceComposerClient11TransactionD2Ev");
-        RESOLVE(TrxSetLayer, _, libgui, "_ZN7android21SurfaceComposerClient11Transaction7setLayerERKNS_2spINS_14SurfaceControlEEEi");
-        RESOLVE(TrxSetPosition, _, libgui, "_ZN7android21SurfaceComposerClient11Transaction11setPositionERKNS_2spINS_14SurfaceControlEEEff");
-        RESOLVE(TrxShow, _, libgui, "_ZN7android21SurfaceComposerClient11Transaction4showERKNS_2spINS_14SurfaceControlEEE");
+        // Transaction pieces. The destructor became an inline defaulted member
+        // on Android 17, so D2Ev is simply absent from some libgui builds; it
+        // is safe to skip because the daemon creates one transaction for the
+        // lifetime of the overlay.
+        RESOLVE(TrxC2, libgui, "_ZN7android21SurfaceComposerClient11TransactionC2Ev");
+        RESOLVE(TrxD2, libgui, "_ZN7android21SurfaceComposerClient11TransactionD2Ev");
+        RESOLVE(TrxSetLayer, libgui, "_ZN7android21SurfaceComposerClient11Transaction8setLayerERKNS_2spINS_14SurfaceControlEEEi");
+        RESOLVE(TrxSetRelativeLayer, libgui, "_ZN7android21SurfaceComposerClient11Transaction16setRelativeLayerERKNS_2spINS_14SurfaceControlEEES6_i");
+        RESOLVE(TrxSetPosition, libgui, "_ZN7android21SurfaceComposerClient11Transaction11setPositionERKNS_2spINS_14SurfaceControlEEEff");
+        RESOLVE(TrxShow, libgui, "_ZN7android21SurfaceComposerClient11Transaction4showERKNS_2spINS_14SurfaceControlEEE");
         TrxApply = (int32_t(*)(void*, bool, bool))dlsym(libgui, "_ZN7android21SurfaceComposerClient11Transaction5applyEbb");
         if (!TrxApply)
             TrxApply = (int32_t(*)(void*, bool, bool))dlsym(libgui, "_ZN7android21SurfaceComposerClient11Transaction5applyEb");
@@ -156,10 +170,20 @@ struct Symbols {
         if (!ScGetSurface)
             ScGetSurface = (SP<void> (*)(void*))dlsym(libgui, "_ZN7android14SurfaceControl10getSurfaceEv");
         if (!ScGetSurface) ST_ERR("surface: missing SurfaceControl::getSurface");
-#undef RESOLVE
-        return create && SccC2 && SccD2 && SccInitCheck && TrxC2 && TrxD2 &&
-               TrxSetLayer && TrxSetPosition && TrxShow && TrxApply && ScGetSurface;
+
+        const bool ok = create && SccC2 && SccInitCheck && String8C2 && LayerMetaC2 &&
+                        TrxC2 && TrxApply && ScGetSurface;
+        if (!ok) {
+            ST_ERR("surface: required symbols unavailable for SDK %d", sdk);
+            return false;
+        }
+        if (!TrxSetLayer && !TrxSetRelativeLayer)
+            ST_ERR("surface: no layer-ordering API available; the layer may render below other windows");
+        if (!TrxD2) ST_LOG("surface: Transaction destructor unavailable; skipping cleanup");
+        return true;
     }
+
+#undef RESOLVE
 
     void close() {
         if (libgui) dlclose(libgui);
@@ -170,10 +194,14 @@ struct Symbols {
 
 struct Handle {
     Symbols sym;
-    char client[128];
+    // Generous buffers: SurfaceComposerClient and Transaction objects grew
+    // well past a few hundred bytes on newer releases.
+    char client[1024];
     char name8[24];
-    char meta[128];
+    char anchorName8[24];
+    char meta[256];
     SP<void> sc;
+    SP<void> anchor;
     SP<void> surface;
     bool created = false;
 };
@@ -197,6 +225,7 @@ ANativeWindow* surface_create(int sdk, const char* layerName, uint32_t width, ui
     auto* h = new Handle();
     memset(h->client, 0, sizeof(h->client));
     memset(h->name8, 0, sizeof(h->name8));
+    memset(h->anchorName8, 0, sizeof(h->anchorName8));
     memset(h->meta, 0, sizeof(h->meta));
     if (!h->sym.load(sdk)) {
         delete h;
@@ -205,7 +234,7 @@ ANativeWindow* surface_create(int sdk, const char* layerName, uint32_t width, ui
     h->sym.SccC2(h->client);
     if (h->sym.SccInitCheck(h->client) != 0) {
         ST_ERR("surface: SurfaceComposerClient init failed");
-        h->sym.SccD2(h->client);
+        if (h->sym.SccD2) h->sym.SccD2(h->client);
         h->sym.close();
         delete h;
         return nullptr;
@@ -219,8 +248,8 @@ ANativeWindow* surface_create(int sdk, const char* layerName, uint32_t width, ui
                           h->sym.sdk >= 30 ? &transformHint : nullptr);
     if (!h->sc) {
         ST_ERR("surface: createSurface failed");
-        h->sym.String8D2(h->name8);
-        h->sym.SccD2(h->client);
+        if (h->sym.String8D2) h->sym.String8D2(h->name8);
+        if (h->sym.SccD2) h->sym.SccD2(h->client);
         h->sym.close();
         delete h;
         return nullptr;
@@ -229,27 +258,52 @@ ANativeWindow* surface_create(int sdk, const char* layerName, uint32_t width, ui
     if (!h->surface) {
         ST_ERR("surface: getSurface failed");
         if (h->sym.RefBaseDec) h->sym.RefBaseDec(h->sc.get(), nullptr);
-        h->sym.String8D2(h->name8);
-        h->sym.SccD2(h->client);
+        if (h->sym.String8D2) h->sym.String8D2(h->name8);
+        if (h->sym.SccD2) h->sym.SccD2(h->client);
         h->sym.close();
         delete h;
         return nullptr;
     }
 
-    char trx[256];
+    char trx[2048];
     memset(trx, 0, sizeof(trx));
     h->sym.TrxC2(trx);
-    h->sym.TrxSetLayer(trx, &h->sc, INT32_MAX - 100);
-    h->sym.TrxSetPosition(trx, &h->sc, 0.0f, 0.0f);
+
+    bool ordered = false;
+    if (h->sym.TrxSetLayer) {
+        h->sym.TrxSetLayer(trx, &h->sc, kTopLayerZ);
+        ordered = true;
+    } else if (h->sym.TrxSetRelativeLayer) {
+        // Fallback for libgui builds that do not export setLayer: order the
+        // overlay relative to a hidden 1x1 anchor surface at z=0, which lands
+        // the overlay at the same effective Z as a direct setLayer call.
+        h->sym.String8C2(h->anchorName8, "ss_anchor");
+        h->anchor = h->sym.create(h->client, h->anchorName8, 1, 1,
+                                  /*PIXEL_FORMAT_RGBA_8888*/ 1,
+                                  /*ISurfaceComposerClient::eHidden*/ 0x4,
+                                  /*parent*/ nullptr, h->meta,
+                                  h->sym.sdk >= 30 ? &transformHint : nullptr);
+        if (h->anchor) {
+            h->sym.TrxSetRelativeLayer(trx, &h->sc, &h->anchor, kTopLayerZ);
+            ordered = true;
+            ST_LOG("surface: layer ordered via setRelativeLayer + hidden anchor");
+        }
+    }
+    if (!ordered) {
+        ST_ERR("surface: no layer-ordering call succeeded; the overlay may be invisible");
+    }
+    if (h->sym.TrxSetPosition) h->sym.TrxSetPosition(trx, &h->sc, 0.0f, 0.0f);
     if (h->sym.sdk >= 31 && h->sym.TrxSetTrustedOverlay) {
         h->sym.TrxSetTrustedOverlay(trx, &h->sc, true);
         ST_LOG("surface: trusted overlay enabled");
-    } else {
+    } else if (h->sym.sdk < 31) {
         ST_ERR("surface: SDK %d has no trusted overlay; the layer will appear in screenshots", h->sym.sdk);
+    } else {
+        ST_ERR("surface: trusted overlay API unavailable on SDK %d", h->sym.sdk);
     }
-    h->sym.TrxShow(trx, &h->sc);
+    if (h->sym.TrxShow) h->sym.TrxShow(trx, &h->sc);
     h->sym.TrxApply(trx, true, false);
-    h->sym.TrxD2(trx);
+    if (h->sym.TrxD2) h->sym.TrxD2(trx);
 
     ANativeWindow* anw = reinterpret_cast<ANativeWindow*>(h->surface.get());
     if (anw) ANativeWindow_setBuffersGeometry(anw, width, height, WINDOW_FORMAT_RGBA_8888);
@@ -265,10 +319,14 @@ void surface_release(ANativeWindow*) {
     if (!h) return;
     if (h->created && h->sym.RefBaseDec) {
         if (h->surface) h->sym.RefBaseDec(h->surface.get(), nullptr);
+        if (h->anchor) h->sym.RefBaseDec(h->anchor.get(), nullptr);
         if (h->sc) h->sym.RefBaseDec(h->sc.get(), nullptr);
     }
-    h->sym.String8D2(h->name8);
-    h->sym.SccD2(h->client);
+    if (h->sym.String8D2) {
+        h->sym.String8D2(h->name8);
+        h->sym.String8D2(h->anchorName8);
+    }
+    if (h->sym.SccD2) h->sym.SccD2(h->client);
     h->sym.close();
     delete h;
 }

@@ -56,7 +56,7 @@ stealth_daemon（C++，root）
 | 11 (30) | 无 | 30 专用 | root screencap |
 | 12–13 | 有 | 12/13 共用 | root screencap |
 | 14–16 | 有 | 14–16 共用（metadata 按值） | root screencap |
-| 17 (37) | 有 | 17 专用（metadata 改 const 引用，失败时回退旧符号） | root screencap |
+| 17 (37) | 有 | 17 专用（metadata 改 const 引用；Transaction 析构内联、setLayer 缺失时用 setRelativeLayer 锚点回退） | root screencap |
 
 低于 12 的版本浮层功能正常，但会被截进系统截图。
 
