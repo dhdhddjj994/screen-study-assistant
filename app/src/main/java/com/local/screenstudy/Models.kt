@@ -27,8 +27,18 @@ data class SessionState(
     val autoActive: Boolean = false,
     val autoStep: Int = 0,
     val autoTrace: List<String> = emptyList(),
+    val reviewText: String = "",
 ) {
     val busy: Boolean get() = autoActive || phase in setOf(Phase.CAPTURING, Phase.PREPARING, Phase.REQUESTING)
+
+    fun forReview(reason: String, draft: String): SessionState {
+        val hint = when {
+            draft.isBlank() -> "图片中未能读出题目，请重新框选或手动输入"
+            reason == "未识别到问题" -> "模型没有找到题目，请校对文字或重新框选题干和选项"
+            else -> "模型无法确定答案，请检查题干、选项和图中条件是否完整"
+        }
+        return copy(phase = Phase.FAILED, message = hint, answer = "", copyMessage = "", reviewText = draft)
+    }
 }
 
 open class StudyException(val userMessage: String) : Exception(userMessage)

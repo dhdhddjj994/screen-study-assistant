@@ -40,6 +40,24 @@ class ApiProtocolTest {
         assertFalse(ApiProtocol.canCopy("无法确定"));assertFalse(ApiProtocol.canCopy("未识别到问题"));assertFalse(ApiProtocol.canCopy(""))
         assertTrue(ApiProtocol.canCopy("B"))
     }
+    @Test fun unresolvedRepliesWithPunctuationCanBeReviewedButNotCopied() {
+        assertEquals("未识别到问题",ApiProtocol.unresolvedReason("  “未识别到问题”。\n"))
+        assertEquals("无法确定",ApiProtocol.unresolvedReason("**无法确定。**"))
+        assertFalse(ApiProtocol.canCopy("无法确定！"))
+        assertNull(ApiProtocol.unresolvedReason("1. A\n2. 无法确定"))
+        assertNull(ApiProtocol.unresolvedReason("无法确定性"))
+        assertTrue(ApiProtocol.canCopy("A,C"))
+    }
+    @Test fun reviewKeepsTheQuestionInsteadOfPresentingAnOldAnswer() {
+        val review=SessionState(phase=Phase.REQUESTING,answer="B",copyMessage="已复制",channel="导入图片")
+            .forReview("未识别到问题","6 × 7")
+        assertEquals(Phase.FAILED,review.phase)
+        assertFalse(review.busy)
+        assertEquals("6 × 7",review.reviewText)
+        assertEquals("导入图片",review.channel)
+        assertTrue(review.answer.isEmpty() && review.copyMessage.isEmpty())
+        assertTrue(review.forReview("无法确定","").message.contains("重新框选"))
+    }
     @Test fun cancelledAndSupersededJobsCannotCommitResults() {
         val gate=RequestGate();val first=gate.next();assertTrue(gate.isCurrent(first))
         gate.invalidate();assertFalse(gate.isCurrent(first))

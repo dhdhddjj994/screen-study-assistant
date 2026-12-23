@@ -39,7 +39,7 @@ internal class CapturePipeline(
         }
         if(!isAllowed()) return CaptureResult.Blocked("请先解锁手机")
         val text=runCatching(readText).getOrDefault("")
-        if(text.isNotBlank()) return CaptureResult.Text(text,"可见控件文字")
+        if(QuestionText.hasContent(text)) return CaptureResult.Text(text,"可见控件文字")
         return if(needsProjection) CaptureResult.NeedsProjection
         else CaptureResult.Blocked("多种识别方法均未取得有效内容，请框选、分享截图或手动输入")
     }

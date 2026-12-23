@@ -23,19 +23,27 @@ internal class ScreenTextRecognizer(
 ) {
     suspend fun read(bitmap: Bitmap): RecognizedText? {
         var best: RecognizedText?=null
+        var bestScore=0
         fun keep(text: String,method: String) {
-            if(text.count {it.isLetterOrDigit()}> (best?.text?.count {it.isLetterOrDigit()} ?: 0))
-                best=RecognizedText(text.take(16000),method)
+            val candidate=text.trim().take(16000)
+            val score=QuestionText.score(candidate)
+            if(score>bestScore) {
+                best=RecognizedText(candidate,method)
+                bestScore=score
+            }
         }
+        fun readRows(lines: List<OcrLine>) = QuestionText.inReadingOrder(lines.map {
+            QuestionText.Fragment(it.text, it.bounds.left, it.bounds.centerY(), it.bounds.height())
+        })
         withTimeoutOrNull(7500) {
             val original=attempt(bitmap)
-            keep(original.joinToString("\n") {it.text},"本地 OCR")
+            keep(readRows(original),"本地 OCR")
             val small=original.any {it.bounds.height() in 1f..18f}
-            if((best?.text?.length ?: 0)>=16 && !small) return@withTimeoutOrNull
+            if(!small && !QuestionText.needsMore(best?.text.orEmpty())) return@withTimeoutOrNull
             withEnhanced(bitmap) {enhanced ->
-                keep(attempt(enhanced).joinToString("\n") {it.text},"增强 OCR")
+                keep(readRows(attempt(enhanced)),"增强 OCR")
             }
-            if((best?.text?.length ?: 0)<16 || small) {
+            if(small || QuestionText.needsMore(best?.text.orEmpty())) {
                 val tileLines=mutableListOf<OcrLine>()
                 for(rect in OcrImageVariants.tiles(bitmap.width,bitmap.height)) {
                     coroutineContext.ensureActive()
@@ -51,7 +59,7 @@ internal class ScreenTextRecognizer(
                         }
                     } finally {if(crop!==bitmap)crop.recycle()}
                 }
-                keep(tileLines.sortedWith(compareBy({it.bounds.top},{it.bounds.left})).joinToString("\n") {it.text},"分区放大 OCR")
+                keep(readRows(tileLines),"分区放大 OCR")
             }
         }
         if(best==null) {

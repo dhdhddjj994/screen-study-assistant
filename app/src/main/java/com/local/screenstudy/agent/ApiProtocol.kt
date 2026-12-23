@@ -43,7 +43,12 @@ object ApiProtocol {
         } catch (e: StudyException) { throw e }
         catch (_: Exception) { throw StudyException("服务返回的数据格式不兼容") }
     }
-    fun canCopy(answer: String) = answer.isNotBlank() && answer !in setOf("无法确定", "未识别到问题")
+    fun unresolvedReason(answer: String): String? {
+        val value = answer.trim { it.isWhitespace() || it in "“”‘’\"'*。.!！…`" }
+        return value.takeIf { it == "未识别到问题" || it == "无法确定" }
+    }
+
+    fun canCopy(answer: String) = answer.isNotBlank() && unresolvedReason(answer) == null
     fun httpError(code: Int): String = when (code) {
         400, 422 -> "模型不支持当前请求，检查模型名称或改用文字识别"
         401, 403 -> "Key 无效或没有访问权限，请检查连接设置"

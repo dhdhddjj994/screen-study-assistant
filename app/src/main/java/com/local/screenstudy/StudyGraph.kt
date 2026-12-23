@@ -62,7 +62,7 @@ class StudyGraph(private val context: Context) {
     fun cancel(message: String="已取消") {
         gate.invalidate(); task?.cancel(); task=null
         overlay?.cancelSelection()
-        state.update { it.copy(phase=Phase.IDLE,message=message,answer="",copyMessage="",autoActive=false) }
+        state.update { it.copy(phase=Phase.IDLE,message=message,answer="",copyMessage="",autoActive=false,reviewText="") }
         overlay?.restoreAfterCapture()
     }
     fun togglePause() {
@@ -272,8 +272,8 @@ class StudyGraph(private val context: Context) {
         val id=gate.next()
         task=scope.launch {
             try {
+                state.update { it.copy(phase=Phase.PREPARING,message="正在准备",answer="",copyMessage="",channel="",reviewText="") }
                 val config=validate()
-                state.update { it.copy(phase=Phase.PREPARING,message="正在准备",answer="",copyMessage="",channel="") }
                 withTimeout(90_000) { body(id,config) }
             } catch(_: TimeoutCancellationException) {
                 if(gate.isCurrent(id)) state.update { it.copy(phase=Phase.FAILED,message="任务超时，请重新扫描") }
@@ -292,7 +292,10 @@ class StudyGraph(private val context: Context) {
         if(config.visionVerified) {
             val image=ContentPreparer.imageData(bitmap)
             try {
-                requestAnswer(id,config,"回答当前截图中的题目。只输出最终答案。",image,channel)
+                requestAnswer(id,config,"解答图片中的题目，忽略界面控件。",image,channel) {
+                    state.update { it.copy(phase=Phase.PREPARING,message="正在提取文字供你校对") }
+                    ScreenTextRecognizer(context).read(bitmap)?.text.orEmpty()
+                }
                 return
             } catch(e: ApiException) {
                 if(e.statusCode !in setOf(400,422)) throw e
@@ -304,17 +307,34 @@ class StudyGraph(private val context: Context) {
         solveText(id,config,text.text,"$channel · ${text.method}")
     }
     private suspend fun solveText(id: Long, config: AppSettings, text: String, channel: String) {
-        requestAnswer(id,config,"以下是本次题目资料。若依赖未提供的图形或选项，只输出无法确定。\n<screen>\n$text\n</screen>",null,channel)
+        requestAnswer(id,config,text,null,channel) { text }
     }
-    private suspend fun requestAnswer(id: Long, config: AppSettings, text: String, image: String?, channel: String) {
+    private suspend fun requestAnswer(
+        id: Long, config: AppSettings, text: String, image: String?, channel: String,
+        reviewText: suspend () -> String,
+    ) {
         state.update { it.copy(phase=Phase.REQUESTING,message="正在生成答案",channel=channel) }
         val key=withContext(Dispatchers.IO) { credentials.read(config.baseUrl) }
         val answer=agent.answer(config,key,prompt,text,image)
-        coroutineContext.ensureActive()
-        if(!gate.isCurrent(id)) return
-        if(context.getSystemService(KeyguardManager::class.java).isKeyguardLocked) { cancel("手机已锁定，请解锁后重新扫描"); return }
-        val copyMessage=if(config.autoCopy && ApiProtocol.canCopy(answer)) copyToClipboard(answer) else if(ApiProtocol.canCopy(answer)) "可点按复制" else "未复制，请补充题目"
+        if(!canPublish(id)) return
+        val reason=ApiProtocol.unresolvedReason(answer)
+        if(reason!=null) {
+            // Keep a draft only in memory. Another paid request requires an explicit submission.
+            val draft=reviewText()
+            if(canPublish(id)) state.update { it.forReview(reason,draft) }
+            return
+        }
+        val copyMessage=if(config.autoCopy) copyToClipboard(answer) else "可点按复制"
         state.update { it.copy(phase=Phase.COMPLETED,message="回答完成",answer=answer,copyMessage=copyMessage,channel=channel) }
+    }
+    private suspend fun canPublish(id: Long): Boolean {
+        coroutineContext.ensureActive()
+        if(!gate.isCurrent(id)) return false
+        if(context.getSystemService(KeyguardManager::class.java).isKeyguardLocked) {
+            cancel("手机已锁定，请解锁后重新扫描")
+            return false
+        }
+        return true
     }
     fun copyAnswer() {
         val answer=state.value.answer

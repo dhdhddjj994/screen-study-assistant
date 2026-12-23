@@ -115,7 +115,12 @@ class OverlayController(private val context: Context, private val graph: StudyGr
         val box=panelBox();val heading=label(if(state.phase==Phase.NEEDS_PERMISSION) "需要授权" else "暂时无法回答",14,muted)
         box.addView(heading);box.addView(label(state.message,17,text).apply { setPadding(0,dp(12),0,dp(12)) })
         if(state.phase==Phase.NEEDS_PERMISSION) box.addView(button("授权屏幕共享",true) { removePanel();launch(ProjectionConsentActivity::class.java) })
-        box.addView(row(button("手动输入") { removePanel();openMain("manual") },button("收起") { removePanel() }))
+        if(state.reviewText.isNotBlank()) {
+            box.addView(button("校对题目",true) { removePanel();openMain("manual") })
+            box.addView(row(button("重新框选") { removePanel();graph.scan(true) },button("收起") { removePanel() }))
+        } else {
+            box.addView(row(button("手动输入") { removePanel();openMain("manual") },button("收起") { removePanel() }))
+        }
         attachPanel(box,heading)
     }
     fun showTools() {

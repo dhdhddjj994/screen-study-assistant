@@ -126,6 +126,9 @@ class MainActivity : ComponentActivity() {
                     OutlinedButton(onClick={showDisclosure=true},modifier=Modifier.fillMaxWidth()) { Text("查看屏幕内容发送说明") }
                 }
                 if(session.message!="准备就绪" && session.phase!=Phase.COMPLETED) Text(session.message,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                if(session.reviewText.isNotBlank() && tab!="manual") {
+                    Button(onClick={tab="manual"}) { Text("校对题目") }
+                }
                 if(session.busy) { LinearProgressIndicator(Modifier.fillMaxWidth());TextButton(onClick={graph.cancel("已暂停")}) {Text(if(session.autoActive) "暂停自动作答" else "取消当前任务")} }
                 if(session.automaticMode && session.autoTrace.isNotEmpty()) {
                     Text("本次操作记录 · ${session.autoStep} 步",style=MaterialTheme.typography.labelLarge)
@@ -272,10 +275,22 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable private fun Manual(session: SessionState) {
-        var question by remember {mutableStateOf("")}
-        Heading("输入或导入一张截图","补充题目")
-        OutlinedTextField(question,{question=it.take(16001)},label={Text("题目内容")},minLines=5,maxLines=10,modifier=Modifier.fillMaxWidth())
-        Button(onClick={graph.submitText(question)},enabled=!session.busy&&question.isNotBlank(),modifier=Modifier.fillMaxWidth()) {Text("获取答案")}
+        // A failed scan gets its own editable draft, separate from any unfinished manual input.
+        var typed by remember { mutableStateOf("") }
+        var draft by remember(session.reviewText) { mutableStateOf(session.reviewText) }
+        val reviewing=session.reviewText.isNotBlank()
+        val question=if(reviewing) draft else typed
+        if(reviewing) {
+            Heading(session.channel,"校对题目")
+            Text("检查题干、选项和符号，必要时补充图中的条件。重新提交只发送下方文字。")
+        } else Heading("输入或导入一张截图","补充题目")
+        OutlinedTextField(question,{
+            if(reviewing) draft=it.take(16001) else typed=it.take(16001)
+        },label={Text("题目内容")},minLines=5,maxLines=12,modifier=Modifier.fillMaxWidth())
+        Button(onClick={graph.submitText(question)},enabled=!session.busy&&question.isNotBlank(),modifier=Modifier.fillMaxWidth()) {
+            Text(if(reviewing) "重新提交文字" else "获取答案")
+        }
+        if(reviewing) TextButton(onClick={graph.cancel("已清除校对内容")}) { Text("清除校对内容") }
         OutlinedButton(onClick={imagePicker.launch(arrayOf("image/*"))},enabled=!session.busy,modifier=Modifier.fillMaxWidth()) {Text("导入截图")}
         Text("图片从系统选择器读取，无需授予全部文件访问权限。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
     }
